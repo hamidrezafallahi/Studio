@@ -1,4 +1,5 @@
 import type { ModelGateway } from '@studio/ai';
+import type { TelegramApi } from '@studio/connector-telegram';
 import type { ConnectorRegistry } from '@studio/connectors';
 import {
   StudioError,
@@ -18,6 +19,7 @@ export interface StudioDeps {
   packs: ReadonlyMap<string, IndustryPack>;
   register: CapabilityRegister;
   connectors: ConnectorRegistry;
+  telegramApi: TelegramApi;
   models: ModelGateway;
   /** ذخیرهٔ فایل دارایی‌ها (STUDIO_HOME/assets). */
   assets: AssetStore;

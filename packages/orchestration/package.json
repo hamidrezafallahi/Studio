@@ -12,6 +12,8 @@
     "@studio/ai": "workspace:*",
     "@studio/analytics": "workspace:*",
     "@studio/config": "workspace:*",
+    "@studio/connector-cms": "workspace:*",
+    "@studio/connector-telegram": "workspace:*",
     "@studio/connector-fake": "workspace:*",
     "@studio/connectors": "workspace:*",
     "@studio/contracts": "workspace:*",

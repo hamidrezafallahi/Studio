@@ -423,6 +423,10 @@ export function createExecutionService(
           if (raced) return { kind: 'intent' as const, view: await one(tx, raced, true) };
         }
         if (isUniqueViolation(error, executionRepo.INTENT_LIVE_CONSTRAINT)) {
+          const raced = await executionRepo.findIntentByKey(tx, call.brand_id, actionType, body.idempotency_key);
+          if (raced && raced.request_hash === requestHash) {
+            return { kind: 'intent' as const, view: await one(tx, raced, true) };
+          }
           throw new StudioError('CONFLICT', { message_fa: 'برای همین محتوا قصد انتشار فعالی وجود دارد.' });
         }
         throw error;
@@ -1172,6 +1176,15 @@ export function createExecutionService(
       return deps.db.tenant(scopeOf(call), async (tx) => {
         const row = await executionRepo.getIntent(tx, intentId);
         if (!row) throw notFound('قصد اجرا');
+        return one(tx, row);
+      });
+    },
+
+    /** برای دکمهٔ تأیید تلگرام: قصد در محدودهٔ فضای کاری، بدون حدس brand_id از چت. */
+    async findIntentInWorkspace(call: WorkspaceCall, intentId: string): Promise<IntentView | null> {
+      return deps.db.tenant({ workspaceId: call.workspace_id }, async (tx) => {
+        const row = await executionRepo.getIntent(tx, intentId);
+        if (!row) return null;
         return one(tx, row);
       });
     },

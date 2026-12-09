@@ -267,7 +267,10 @@ describe('اتصال‌ها بدون موفقیت ساختگی', () => {
     assert.ok(find('instagram', 'trial_reel_publish')?.every((row) => row.status === 'manual_only'));
     assert.ok(find('linkedin', 'dm_send')?.every((row) => row.status === 'manual_only' || row.status === 'unsupported'));
     for (const entry of catalog.items) {
-      if (entry.manifest.provider_id === 'fake') continue;
+      if (entry.manifest.provider_id === 'fake' || entry.manifest.provider_id === 'cms') {
+        assert.equal(entry.connectable, true, entry.manifest.provider_id);
+        continue;
+      }
       assert.equal(entry.connectable, false, entry.manifest.provider_id);
       // مدل متن (ai) تنظیم سطح استودیوست، نه اتصال برند؛ ردیف verified آن باید آزمون حساب داشته باشد.
       if (entry.manifest.provider_id === 'ai') {
@@ -278,6 +281,9 @@ describe('اتصال‌ها بدون موفقیت ساختگی', () => {
       assert.ok(entry.register.every((row) => row.status !== 'verified' || row.route === 'internal'));
     }
     assert.equal(catalog.items.find((entry) => entry.manifest.provider_id === 'fake')?.manifest.is_sample, true);
+    const cms = catalog.items.find((entry) => entry.manifest.provider_id === 'cms');
+    assert.equal(cms?.connectable, true);
+    assert.ok(cms?.register.every((row) => !row.account_evidence.verified));
   });
 
   it('با خاموش‌بودن دادهٔ نمونه، برند و اتصال نمونه ساخته نمی‌شود', async () => {

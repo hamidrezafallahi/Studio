@@ -7,3 +7,11 @@ network: DB/storage admin خصوصی؛ فقط dashboard احرازشده و webh
 deploy: migration backup → سازگاری نسخه → deploy API/worker → smoke test → rollback در صورت شکست.
 local به server: توقف scheduler، backup، انتقال encrypted، restore و validation، تغییر callbackهای OAuth/webhook، فقط یک scheduler فعال، سپس resume.
 پذیرش: restart و upgrade داده را نگه دارد؛ local offline صادقانه نشان داده شود؛ setup script کلید را چاپ نکند.
+
+## بازیابی حساب مالک در محیط محلی
+
+ابتدا `pnpm dev` یا `pnpm db:start` را اجرا کنید. سپس در ترمینال تعاملی
+`node infra/local/reset-owner.ts owner@example.com` را اجرا کنید و رمز را دو بار وارد کنید.
+رمز نمایش داده نمی‌شود و در فایل یا آرگومان فرمان ذخیره نمی‌شود. فرمان فقط برای مالک یکتای
+پایگاه داده محلی کار می‌کند؛ ایمیل و هش رمز او را تغییر می‌دهد، قفل ورود را پاک می‌کند
+و نشست‌های قبلی را باطل می‌کند. برندها و داده‌های کاری حذف نمی‌شوند.

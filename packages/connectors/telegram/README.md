@@ -1,10 +1,11 @@
 # Telegram کنترل مالک
-اتصال با Bot API؛ token محرمانه، owner user_id و chat_id pairشده، webhook secret یا polling.
-pair: مالک در داشبورد کد یک‌بارمصرف کوتاه‌عمر می‌سازد؛ همان فرد در chat خصوصی bot آن را وارد می‌کند؛ داشبورد تطبیق را تأیید می‌کند. username معیار هویت نیست.
-فرمان‌ها: انتخاب برند، برنامهٔ هفته، تولید پیش‌نویس، وضعیت، گزارش، توقف، پاسخ ابهام و بررسی درخواست هزینه.
-هر پیام مدیریتی context برند واضح دارد؛ اگر چند برند و مقصد مبهم است سؤال کند، حدس نزند.
-دکمهٔ تأیید دارای intent/revision/TTL و نمایش خلاصه؛ forwarded message یا callback کاربر دیگر مجوز نیست.
-polling برای local؛ فقط یک consumer برای bot token. در server webhook با HTTPS؛ polling و webhook هم‌زمان فعال نشوند.
-فرمان stop مالک باید بدون نیاز به LLM قابل پردازش باشد. فایل ورودی محدود/scan و transcript صوتی اختیاری با بازبینی برای فرمان حساس.
-پذیرش: webhook تکراری، کد pair منقضی، کاربر ناشناس و پاسخ به approval قدیمی رد؛ گفتگو برند درست را به‌روز کند.
+اتصال با Bot API؛ token محرمانه در vault فضای کاری، owner user_id و chat_id pairشده. polling در worker (local). webhook در M8.
+
+pair: مالک در داشبورد کد یک‌بارمصرف ۱۰ دقیقه‌ای می‌سازد؛ همان فرد در chat خصوصی bot آن را وارد می‌کند. username معیار هویت نیست.
+
+M4.2 mock: ذخیره توکن، pair، رد ناشناس، کد/callback منقضی، dedupe update_id.
+M4.3 mock: `/brands` `/brand` زمینهٔ الزامی، `/status`، `/stop` بدون LLM همان `updatePolicy.paused` داشبورد، `/pending` و دکمهٔ تأیید با TTL که `decideApproval` سرور را صدا می‌زند. ربات زنده نیست.
+
+پذیرش زنده روی ربات مالک انجام نشده (`needs_access` / NO_BOT_TOKEN).
+
 منبع S06.

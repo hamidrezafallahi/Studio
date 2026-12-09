@@ -127,7 +127,7 @@ export const PROVIDER_META: Readonly<Record<string, ProviderMeta>> = {
   telegram: { title_fa: 'تلگرام (کنترل مالک)', auth_kind: 'bot_token', docs_url: 'https://core.telegram.org/bots/api' },
   whatsapp: { title_fa: 'واتساپ', auth_kind: 'api_key', docs_url: 'https://whatsappbusiness.com/products/platform-pricing/' },
   wordpress: { title_fa: 'وردپرس', auth_kind: 'application_password', docs_url: 'https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/' },
-  cms: { title_fa: 'سایت با CMS دیگر', auth_kind: 'manual', docs_url: null },
+  cms: { title_fa: 'سایت اختصاصی (API مقاله)', auth_kind: 'api_key', docs_url: null },
   canva: { title_fa: 'Canva (اختیاری)', auth_kind: 'oauth2', docs_url: 'https://www.canva.dev/docs/apps/rest-apis/reference/autofills/' },
   zernio: { title_fa: 'Zernio (مسیر اختیاری)', auth_kind: 'api_key', docs_url: 'https://zernio.com/' },
   postiz: { title_fa: 'Postiz (مسیر اختیاری)', auth_kind: 'api_key', docs_url: 'https://docs.postiz.com/general/introduction' },

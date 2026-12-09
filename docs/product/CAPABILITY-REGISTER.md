@@ -10,7 +10,7 @@
 | وضعیت | تعداد |
 |---|---|
 | unverified (اثبات‌نشده) | 22 |
-| needs_access (نیاز به دسترسی) | 16 |
+| needs_access (نیاز به دسترسی) | 19 |
 | manual_only (فقط دستی) | 10 |
 | unsupported (پشتیبانی نمی‌شود) | 1 |
 | verified (آزموده) | 1 |
@@ -104,7 +104,7 @@
 | تغییر فنی سایت (robots، redirect، قالب، افزونه) (`site_config_change`) | direct | manual_only | OUT_OF_PUBLISH_SCOPE | unknown (بدون منبع) | not_run | free | developer task با ChangeSet و برنامهٔ بازگشت | M7 |
 
 عدم قطعیت‌ها:
-- `direct/site_inspect`: نشانی سایت و نوع CMS مالک هنوز معلوم نیست؛ آزمون ابتدا read-only انجام می‌شود.
+- `direct/site_inspect`: مالک در 2026-12-01 اعلام کرد سایت‌هایش وردپرس نیستند؛ adapter وردپرس ساخته نمی‌شود مگر برند جدا وردپرس باشد.
 - `direct/draft_write`: با Application Password روی HTTPS؛ نقش کاربر باید اجازهٔ نوشتن بدهد و روی staging آزموده شود.
 - `direct/media_upload`: محدودیت اندازه و نوع فایل سایت مقصد نامعلوم است.
 - `direct/publish`: انتشار فقط از executor و با تأیید همان نسخه انجام می‌شود.
@@ -116,10 +116,16 @@
 
 | قابلیت | مسیر | وضعیت | دلیل | سند | حساب | هزینه | جایگزین | مرحله |
 |---|---|---|---|---|---|---|---|---|
-| خروجی مقاله برای CMS ناشناخته (`article_export`) | manual | manual_only | NO_STANDARD_ENDPOINT | unknown (بدون منبع) | not_run | free | فایل HTML/Markdown و دارایی‌ها برای انتشار مالک | M4 |
+| کشف سلامت API سایت اختصاصی (`site_inspect`) | direct | needs_access | NO_SITE_CONNECTED | partial (بدون منبع) | not_run | free | ورود دستی مشخصات سایت | M4 |
+| ثبت پیش‌نویس مقاله در API سایت (`draft_write`) | direct | needs_access | NO_SITE_CONNECTED | partial (بدون منبع) | not_run | free | فایل مقاله برای انتشار دستی | M4 |
+| انتشار مقاله از مسیر تأیید استودیو (`article_publish`) | direct | needs_access | NO_SITE_CONNECTED | partial (بدون منبع) | not_run | free | انتشار دستی مالک از پیش‌نویس | M4 |
+| خروجی مقاله وقتی API در دسترس نیست (`article_export`) | manual | manual_only | NO_STANDARD_ENDPOINT | unknown (بدون منبع) | not_run | free | فایل HTML/Markdown و دارایی‌ها برای انتشار مالک | M4 |
 
 عدم قطعیت‌ها:
-- `manual/article_export`: سایت بدون endpoint استاندارد «متصل و کامل» نمایش داده نمی‌شود.
+- `direct/site_inspect`: مالک در 2026-12-01 اعلام کرد سایت‌ها وردپرس نیستند و API اختصاصی دارند؛ قرارداد studio-article-v1 در استودیو پیاده شده ولی هیچ حساب واقعی آزموده نشده است.
+- `direct/draft_write`: تا وقتی OpenAPI یا نشانی staging یک سایت مالک ثبت و آزموده نشود، مسیر HTTP فقط با mock پوشش داده شده است.
+- `direct/article_publish`: انتشار فقط از executor و با تأیید همان نسخه؛ نگاشت مسیرهای غیراستاندارد سایت با inspect_path/draft_path/publish_path در config اتصال است.
+- `manual/article_export`: اگر سایت قرارداد studio-article-v1 یا نگاشت مسیر نداشته باشد «متصل و کامل» نمایش داده نمی‌شود.
 
 ## canva
 

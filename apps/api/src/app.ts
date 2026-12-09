@@ -337,6 +337,10 @@ export async function buildApp(options: ApiOptions): Promise<FastifyInstance> {
     decideFundingRequest: (ctx) =>
       studio.execution.decideFunding(ctx.brand(), ctx.params.request_id, ctx.body),
     runWorkerTick: (ctx) => studio.execution.tickWorkspace(ctx.workspace()),
+    telegramStatus: (ctx) => studio.telegram.status(ctx.workspace()),
+    saveTelegramToken: (ctx) => studio.telegram.saveToken(ctx.workspace(), ctx.body.token),
+    createTelegramPairCode: (ctx) => studio.telegram.createPairCode(ctx.workspace()),
+    pollTelegram: (ctx) => studio.telegram.pollWorkspace(ctx.workspace().workspace_id),
     listAuditEvents: async (ctx) => ({
       items: await studio.reports.auditEvents(ctx.brand(), ctx.query.limit ?? 50),
     }),

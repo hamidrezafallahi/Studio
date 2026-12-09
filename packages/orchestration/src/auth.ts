@@ -144,7 +144,7 @@ export function createAuthService(deps: StudioDeps) {
     async authenticate(token: string | undefined): Promise<AuthenticatedSession | null> {
       if (!token || token.length < 20 || token.length > 200) return null;
       const session = await deps.db.identity(async (tx) => {
-        const row = await identityRepo.findActiveSession(tx, sha256Hex(token));
+        const row = await identityRepo.findActiveSession(tx, sha256Hex(token), deps.now());
         if (row) await identityRepo.touchSession(tx, row.id);
         return row;
       });

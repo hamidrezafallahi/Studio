@@ -7,6 +7,7 @@ import { buildApp } from '@studio/api';
 import type { RuntimeConfig } from '@studio/config';
 import { REPO_ROOT } from '@studio/config';
 import { FakeProviderState } from '@studio/connector-fake';
+import type { TelegramFetch, TelegramUpdate } from '@studio/connector-telegram';
 import {
   assetFileRoute,
   assetUploadRoute,
@@ -25,6 +26,31 @@ import { createStudioFromConfig, type ExecutionFaults, type Studio } from '@stud
 import { SecretScrubber, createLogger } from '@studio/security';
 import type { FastifyInstance } from 'fastify';
 import { createTestDatabase, type TestDatabase } from './db.ts';
+
+/** Bot API ساختگی؛ گواه ربات تلگرام واقعی نیست. */
+export class TelegramMock {
+  me = { id: 1, is_bot: true, username: 'studio_test_bot' };
+  updates: TelegramUpdate[] = [];
+  sent: { chatId: number; text: string }[] = [];
+  failAuth = false;
+
+  readonly fetch: TelegramFetch = async (input, init) => {
+    if (this.failAuth) return new Response('{"ok":false}', { status: 401 });
+    const method = new URL(input).pathname.split('/').pop() ?? '';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    if (method === 'getMe') return Response.json({ ok: true, result: this.me });
+    if (method === 'getUpdates') {
+      const offset = Number(body['offset'] ?? 0);
+      const batch = this.updates.filter((item) => item.update_id >= offset);
+      return Response.json({ ok: true, result: batch });
+    }
+    if (method === 'sendMessage') {
+      this.sent.push({ chatId: Number(body['chat_id']), text: String(body['text'] ?? '') });
+      return Response.json({ ok: true, result: { message_id: this.sent.length } });
+    }
+    return new Response('{"ok":false}', { status: 404 });
+  };
+}
 
 export const PUBLIC_URL = 'http://localhost:4300';
 export const OWNER = {
@@ -182,6 +208,7 @@ export interface Harness {
   studio: Studio;
   database: TestDatabase;
   fakeState: FakeProviderState;
+  telegram: TelegramMock;
   scrubber: SecretScrubber;
   /** همهٔ خط‌های log این نمونه؛ برای آزمون نشت راز. */
   logs: string[];
@@ -203,6 +230,7 @@ export async function createHarness(
   const logger = createLogger({ service: 'api-test', level: 'debug', write: (line) => void logs.push(line) });
   const clock = { now: new Date(options.now ?? '2026-11-11T08:00:00.000Z') };
   const fakeState = new FakeProviderState();
+  const telegram = new TelegramMock();
   const faults: ExecutionFaults = {};
   const config: RuntimeConfig = {
     profile: 'local',
@@ -233,6 +261,8 @@ export async function createHarness(
     fakeState,
     masterKey: randomBytes(32),
     faults,
+    telegramFetch: telegram.fetch,
+    telegramApiOrigin: 'https://telegram.example.invalid',
   });
   const app = await buildApp({
     studio,
@@ -248,6 +278,7 @@ export async function createHarness(
     studio,
     database,
     fakeState,
+    telegram,
     scrubber,
     logs,
     clock,

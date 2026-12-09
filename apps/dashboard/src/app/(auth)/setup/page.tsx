@@ -18,7 +18,6 @@ export default function SetupPage() {
 
   useEffect(() => {
     if (state.status === 'ready') router.replace('/');
-    if (state.status === 'anonymous' && !state.setup.needs_owner_setup) router.replace('/login');
   }, [state, router]);
 
   const setup = useMutation(async () => {
@@ -65,7 +64,20 @@ export default function SetupPage() {
           </p>
         </div>
         {state.status === 'error' ? <ErrorNote error={state.error} onRetry={() => void refresh()} /> : null}
+        {state.status === 'anonymous' && !state.setup.needs_owner_setup ? (
+          <Banner>
+            حساب مالک روی این نصب از قبل ساخته شده است. صفحهٔ ورود را باز کنید و همان ایمیلی را بزنید که هنگام
+            راه‌اندازی نوشته بودید. رمز پیش‌فرض وجود ندارد و از این صفحه بازیابی نمی‌شود.
+            <span className="row" style={{ marginTop: '0.75rem' }}>
+              <Button variant="primary" onClick={() => router.replace('/login')}>
+                رفتن به ورود
+              </Button>
+            </span>
+          </Banner>
+        ) : null}
         <ErrorNote error={setup.error} />
+        {state.status === 'anonymous' && state.setup.needs_owner_setup ? (
+          <>
         <Field label="نام شما" required>
           {(props) => (
             <input {...props} className="input" autoComplete="name" value={form.display_name} onChange={(event) => set('display_name')(event.target.value)} />
@@ -108,6 +120,8 @@ export default function SetupPage() {
         >
           ساخت حساب مالک
         </Button>
+          </>
+        ) : null}
       </form>
     </main>
   );

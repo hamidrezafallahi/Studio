@@ -30,8 +30,7 @@ Instagram-Studio/   (ریشهٔ مخزن، ADR-029)
     connectors/
       ads/
       canva/
-      cms/
-        wordpress/
+      cms/          # adapter اجرایی سایت اختصاصی + wordpress/ فقط README
       instagram/
       linkedin/
       postiz/

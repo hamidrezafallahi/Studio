@@ -793,7 +793,7 @@
       },
       "cost_model": "free",
       "fallback_fa": "ورود دستی مشخصات سایت",
-      "uncertainty_fa": "نشانی سایت و نوع CMS مالک هنوز معلوم نیست؛ آزمون ابتدا read-only انجام می‌شود.",
+      "uncertainty_fa": "مالک در 2026-12-01 اعلام کرد سایت‌هایش وردپرس نیستند؛ adapter وردپرس ساخته نمی‌شود مگر برند جدا وردپرس باشد.",
       "milestone": "M4",
       "next_review": "2026-12-11"
     },
@@ -987,9 +987,93 @@
     },
     {
       "provider": "cms",
+      "route": "direct",
+      "action": "site_inspect",
+      "title_fa": "کشف سلامت API سایت اختصاصی",
+      "status": "needs_access",
+      "reason_code": "NO_SITE_CONNECTED",
+      "doc_evidence": {
+        "supported": "partial",
+        "source_ids": [],
+        "urls": [],
+        "checked_at": null,
+        "checked_by": "none",
+        "api_version": "studio-article-v1"
+      },
+      "account_evidence": {
+        "verified": false,
+        "test_result": "not_run",
+        "tested_at": null,
+        "account_type": null,
+        "scopes": []
+      },
+      "cost_model": "free",
+      "fallback_fa": "ورود دستی مشخصات سایت",
+      "uncertainty_fa": "مالک در 2026-12-01 اعلام کرد سایت‌ها وردپرس نیستند و API اختصاصی دارند؛ قرارداد studio-article-v1 در استودیو پیاده شده ولی هیچ حساب واقعی آزموده نشده است.",
+      "milestone": "M4",
+      "next_review": "2026-12-11"
+    },
+    {
+      "provider": "cms",
+      "route": "direct",
+      "action": "draft_write",
+      "title_fa": "ثبت پیش‌نویس مقاله در API سایت",
+      "status": "needs_access",
+      "reason_code": "NO_SITE_CONNECTED",
+      "doc_evidence": {
+        "supported": "partial",
+        "source_ids": [],
+        "urls": [],
+        "checked_at": null,
+        "checked_by": "none",
+        "api_version": "studio-article-v1"
+      },
+      "account_evidence": {
+        "verified": false,
+        "test_result": "not_run",
+        "tested_at": null,
+        "account_type": null,
+        "scopes": []
+      },
+      "cost_model": "free",
+      "fallback_fa": "فایل مقاله برای انتشار دستی",
+      "uncertainty_fa": "تا وقتی OpenAPI یا نشانی staging یک سایت مالک ثبت و آزموده نشود، مسیر HTTP فقط با mock پوشش داده شده است.",
+      "milestone": "M4",
+      "next_review": "2026-12-11"
+    },
+    {
+      "provider": "cms",
+      "route": "direct",
+      "action": "article_publish",
+      "title_fa": "انتشار مقاله از مسیر تأیید استودیو",
+      "status": "needs_access",
+      "reason_code": "NO_SITE_CONNECTED",
+      "doc_evidence": {
+        "supported": "partial",
+        "source_ids": [],
+        "urls": [],
+        "checked_at": null,
+        "checked_by": "none",
+        "api_version": "studio-article-v1"
+      },
+      "account_evidence": {
+        "verified": false,
+        "test_result": "not_run",
+        "tested_at": null,
+        "account_type": null,
+        "scopes": []
+      },
+      "cost_model": "free",
+      "fallback_fa": "انتشار دستی مالک از پیش‌نویس",
+      "uncertainty_fa": "انتشار فقط از executor و با تأیید همان نسخه؛ نگاشت مسیرهای غیراستاندارد سایت با inspect_path/draft_path/publish_path در config اتصال است.",
+      "milestone": "M4",
+      "next_review": "2026-12-11"
+    },
+    {
+      "provider": "cms",
       "route": "manual",
       "action": "article_export",
-      "title_fa": "خروجی مقاله برای CMS ناشناخته",
+      "title_fa": "خروجی مقاله وقتی API در دسترس نیست",
       "status": "manual_only",
       "reason_code": "NO_STANDARD_ENDPOINT",
       "doc_evidence": {
@@ -1009,7 +1093,7 @@
       },
       "cost_model": "free",
       "fallback_fa": "فایل HTML/Markdown و دارایی‌ها برای انتشار مالک",
-      "uncertainty_fa": "سایت بدون endpoint استاندارد «متصل و کامل» نمایش داده نمی‌شود.",
+      "uncertainty_fa": "اگر سایت قرارداد studio-article-v1 یا نگاشت مسیر نداشته باشد «متصل و کامل» نمایش داده نمی‌شود.",
       "milestone": "M4",
       "next_review": "2026-12-11"
     },

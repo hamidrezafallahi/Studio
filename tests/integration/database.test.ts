@@ -74,7 +74,17 @@ describe('migration', () => {
       `SELECT c.relname, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r'`,
     );
-    const identity = new Set(['users', 'workspaces', 'memberships', 'sessions', 'schema_migrations', 'schema_metadata']);
+    const identity = new Set([
+      'users',
+      'workspaces',
+      'memberships',
+      'sessions',
+      'schema_migrations',
+      'schema_metadata',
+      'telegram_bots',
+      'telegram_pair_codes',
+      'telegram_seen_updates',
+    ]);
     for (const row of result.rows) {
       if (identity.has(row.relname)) continue;
       assert.equal(row.relrowsecurity, true, `${row.relname} بدون RLS است`);

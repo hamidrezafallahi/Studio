@@ -12,6 +12,7 @@
     "@studio/config": "workspace:*",
     "@studio/connectors": "workspace:*",
     "@studio/connector-fake": "workspace:*",
+    "@studio/connector-telegram": "workspace:*",
     "@studio/orchestration": "workspace:*",
     "@studio/api": "workspace:*",
     "@studio/policy": "workspace:*",

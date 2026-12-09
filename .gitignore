@@ -25,3 +25,8 @@ coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local runtime data and secrets
+/pg/
+/local-secrets.json
+/master.key

@@ -17,7 +17,7 @@ const USER_COLUMNS = 'id, email, display_name, password_hash, status, failed_log
 
 export async function countUsers(tx: Tx): Promise<number> {
   const result = await tx.query<{ count: number }>('SELECT count(*)::int AS count FROM users');
-  return result.rows[0]?.count ?? 0;
+  return Number(result.rows[0]?.count ?? 0);
 }
 
 export async function insertUser(
@@ -95,6 +95,15 @@ export async function findMembership(tx: Tx, workspaceId: string, userId: string
   return result.rows[0]?.role ?? null;
 }
 
+/** مالک فضای کاری برای ثبت سیاست و تأیید از مسیر تلگرام؛ نه شناسهٔ عددی تلگرام. */
+export async function findOwnerUserId(tx: Tx, workspaceId: string): Promise<string | null> {
+  const result = await tx.query<{ user_id: string }>(
+    `SELECT user_id FROM memberships WHERE workspace_id = $1 AND role = 'owner' ORDER BY created_at LIMIT 1`,
+    [workspaceId],
+  );
+  return result.rows[0]?.user_id ?? null;
+}
+
 export interface SessionRow {
   id: string;
   user_id: string;
@@ -118,12 +127,12 @@ export async function insertSession(
 }
 
 /** نشست معتبر: باطل‌نشده، منقضی‌نشده و متعلق به کاربر فعال. */
-export async function findActiveSession(tx: Tx, tokenHash: string): Promise<SessionRow | null> {
+export async function findActiveSession(tx: Tx, tokenHash: string, now: Date = new Date()): Promise<SessionRow | null> {
   const result = await tx.query<SessionRow>(
     `SELECT s.id, s.user_id, s.csrf_token, s.expires_at, u.email, u.display_name, u.status AS user_status
        FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active'`,
-    [tokenHash],
+      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND u.status = 'active'`,
+    [tokenHash, now],
   );
   return result.rows[0] ?? null;
 }

@@ -1,0 +1,314 @@
+# گزارش کار پیاده‌سازی (Agent Handoff) — Content Studio
+
+**مالک محصول:** Hamidreza Fallahi (`@hamidrezafalahi.ir`)  
+**شناسهٔ محصول:** Content Studio / استودیو محتوای برند — Instagram فقط **یک کانال** است، نه نام کل محصول.  
+**وضعیت اتصال زنده:** adapterهای اجرایی: `packages/connectors/fake`، `packages/connectors/cms` (آزمون mock)، کلاینت تلگرام مالک (آزمون mock). هیچ اتصال واقعی به Instagram، LinkedIn، Telegram، وردپرس یا سایت اختصاصی **تأیید و verified نشده** است.
+
+---
+
+## ۱. هدف و نحوهٔ استفاده برای agentهای پیاده‌ساز
+
+این فایل **منبع حقیقت برای تحویل کار بین agentها** است (هم‌ردیف با جدول کوتاه [PROGRESS.md](PROGRESS.md) و جزئیات مرحله‌ای [M0.md](M0.md) … [M3.md](M3.md)).
+
+**قبل از هر برش پیاده‌سازی:**
+
+1. [AGENTS.md](../../AGENTS.md)، [README.md](README.md)، این فایل، [PROGRESS.md](PROGRESS.md) و گزارش مرحلهٔ هدف (`M*.md` در صورت وجود) را بخوانید.
+2. قواعد سخت [CLAUDE.md](../../CLAUDE.md): بدون انتشار/پیام از این چت، **zero spend**، فقط Canva Free، فقط شواهد واقعی، `.claude/hooks/guard.mjs` را تضعیف نکنید.
+
+**بعد از پایان هر برش:**
+
+1. یک ورودی جدید در بخش **«۸. Work log / Changelog»** (پایین همین فایل) **اضافه** کنید — تاریخچهٔ تکمیل‌شده را **هرگز حذف یا بازنویسی نکنید**.
+2. [PROGRESS.md](PROGRESS.md) را برای ردیف مرحله (وضعیت، تاریخ، commit، آزمون، مانع) به‌روز کنید.
+3. در صورت بستن دروازهٔ یک milestone، `M<N>.md` و در صورت نیاز `evidence/` را تکمیل کنید.
+
+---
+
+## ۲. پروتکل ثبت کار agent (الزامی — قالب کپی)
+
+```markdown
+### YYYY-MM-DD — <agent/tool> — <milestone یا برش، مثلاً M4.1>
+
+- **هدف برش:** …
+- **فایل‌های اصلی:** `path/...`، …
+- **فرمان‌های آزمون:** `pnpm test` / `node scripts/run-tests.ts` / … → نتیجه (N از N، skip، fail)
+- **محیط:** OS، Node، DB، fake vs واقعی
+- **نتیجه:** passed | failed | blocked_external | partial
+- **شواهد:** `docs/implementation/evidence/...` یا commit `<hash>`
+- **مانع‌ها:** …
+- **برش پیشنهادی بعدی:** …
+```
+
+---
+
+## ۳. هویت محصول و محدودیت‌های سیاست
+
+| موضوع | واقعیت فعلی |
+|---|---|
+| نام / دامنه | استودیو محتوای چندبرندی؛ بستهٔ blueprint در ریشهٔ مخزن (پس از ADR-029 دیگر پوشهٔ `v2` جدا نیست) |
+| کانال‌ها | Instagram، LinkedIn، Telegram (کنترل مالک)، **سایت اختصاصی API** (cms)، وردپرس (فقط README)، ویرگول، واتساپ — اجرای زنده verified نیست؛ کد اجرایی: fake + cms(mock) |
+| انتشار | فقط از مسیر سرور: ActionIntent + approval با hash + worker؛ UI/چت/MCP میان‌بر نیست |
+| بودجه | `free_only` / draft_only در M2؛ بدون پرداخت یا trial از این مخزن |
+| برند نمونهٔ واقعی | `config/brands/hamidreza-falahi/` — import با `pnpm brand:import` |
+
+---
+
+## ۴. کار انجام‌شده (به ترتیب): M0 → M3
+
+### M0 — تثبیت فرض‌ها، نسخه‌ها، قراردادها، threat model، capability register
+
+| | |
+|---|---|
+| **هدف / دروازه** | هر قابلیت وضعیت و مدرک/عدم‌قطعیت داشته باشد |
+| **تاریخ passed** | 2026-11-11 |
+| **تحویل** | OpenAPI/JSON Schema از zod (`packages/contracts/`)، ERD، THREAT-MODEL، `config/capability-register.json` (۴۹ ردیف)، industry packs، DEPENDENCIES |
+| **آزمون** | `node scripts/run-tests.ts --only "tests/acceptance/m0-gate.test.ts"` → ۱۲/۱۲ |
+| **شواهد** | [M0.md](M0.md)، [evidence/M0/m0-gate.md](evidence/M0/m0-gate.md) |
+| **شکاف‌های صادقانه** | commit جدول PROGRESS «ثبت‌نشده»؛ صفر قابلیت `verified`؛ Docker/`pg_dump` روی دستگاه ساخت نبود |
+
+### M1 — monorepo، auth مالک، DB، چند برند، packها، UI فارسی، fake connector
+
+| | |
+|---|---|
+| **هدف / دروازه** | onboarding تا draft و گزارش sample **بدون کلید بیرونی** |
+| **تاریخ passed** | 2026-11-14 (commit `fb34af8`) |
+| **تحویل** | `0001_core.sql`، Fastify API (`apps/api/`)، داشبورد RTL (`apps/dashboard/`)، orchestration/policy/domain، `packages/connectors/fake`، agents/workflows، `infra/local` |
+| **آزمون** | `node scripts/run-tests.ts` → **۱۵۴/۱۵۴**؛ `pnpm typecheck` |
+| **شواهد** | [M1.md](M1.md)، [evidence/M1/full-run.txt](evidence/M1/full-run.txt) |
+| **شکاف‌ها** | بازبینی مرورگری کامل UI → M8؛ اجرای run داخلی در API (بعداً در M2 به worker منتقل شد) |
+
+**انتقال‌های مرتبط (خارج از جدول milestone ولی مهم برای agent بعدی):**
+
+- 2026-11-15: برند v1 → `config/brands/hamidreza-falahi/` + آزمون‌های brand-import ([PROGRESS.md](PROGRESS.md)).
+- 2026-11-15: workspace به ریشهٔ مخزن، tag `v1-final` (ADR-029).
+
+### M2 — ActionIntent، approvals، budget/funding، outbox، worker، تقویم، pause/retry
+
+| | |
+|---|---|
+| **هدف / دروازه** | double-click و crash پس از ارسال **تکرار انتشار نسازد** |
+| **تاریخ passed** | 2026-11-14 (همان دورهٔ M1) |
+| **تحویل** | `0002_execution.sql`، `packages/orchestration/src/execution.ts`، `apps/worker/src/main.ts`، UI تأیید/صف (`apps/dashboard/.../approvals`)، `tests/acceptance/m2-execution.test.ts` (۱۳ مورد) |
+| **آزمون** | **۱۶۸/۱۶۸**؛ `pnpm build` داشبورد |
+| **شواهد** | [M2.md](M2.md)، [evidence/M2/full-run.txt](evidence/M2/full-run.txt) |
+| **شکاف‌ها** | adapter واقعی صفر؛ UI سقف بودجه و `auto_scoped` ناقص؛ همهٔ آزمون‌ها با **fake** |
+
+### M3 — تولید متن، دارایی، رندر تصویر/ویدئو، QA، داشبورد دارایی
+
+| | |
+|---|---|
+| **هدف / دروازه** | خروجی فارسی قابل مشاهده/ویرایش؛ هزینه محدود (مدل `:free` + رندر محلی) |
+| **تاریخ بسته** | 2026-11-18 (زیرمرحله‌ها M3.1–M3.6؛ commits در [PROGRESS.md](PROGRESS.md)) |
+| **تحویل اصلی** | OpenRouter free (`packages/ai/`, ADR-030)؛ `0003_assets.sql`، `packages/media/` (render + video + zip)؛ workflows `render_visuals`؛ تب «تصویر و فایل»؛ بستهٔ ZIP دستی؛ `tests/acceptance/m3-*.test.ts`؛ دروازه `m3-gate.test.ts` |
+| **آزمون نهایی** | **۲۵۵/۲۵۵** ([evidence/M3/m3-final-run.txt](evidence/M3/m3-final-run.txt)، [m3-gate.md](evidence/M3/m3-gate.md)) |
+| **شواهد** | [M3.md](M3.md) |
+| **شکاف‌های باز (صادقانه)** | `pnpm db:migrate` برای 0003 و `pnpm brand:import` روی DB محلی **مالک ممکن است اجرا نشده باشد**؛ تولید متن/رندر هنوز **درون درخواست HTTP** است (ADR-022/032)، نه job worker؛ ثبت URL انتشار دستی → M5؛ بدون تصویر AI/Canva Pro |
+
+---
+
+## ۵. کار باقی‌مانده: M4 — M8
+
+وضعیت در [PROGRESS.md](PROGRESS.md): M0–M3 **`passed`**؛ M4 **`in_progress`** (M4.1–M4.3 mock؛ M4.4 نگاشت مسیر mock). M5–M8 **`not_started`**. زیر، **برش‌های پیشنهادی به ترتیب** برای implementer بعدی است؛ وابستگی‌ها طبق [README.md](README.md).
+
+### M4 — Telegram مالک + CMS نمونه در staging
+
+**درورازه:** فرمان از مالک **pairشده** → پیش‌نویس → تأیید → انتشار آزمایشی **مجاز** → لینک واقعی.
+
+**وابستگی:** M2 + M3 (موجود).
+
+**موانع بیرونی:** `NO_BOT_TOKEN`؛ نشانی سایت staging + نوع CMS؛ Application Password وردپرس روی HTTPS (S08).
+
+**محدودیت سیاست:** pair یک‌بارمصرف؛ جداسازی owner/customer (T12 در THREAT-MODEL)؛ webhook dedupe (T13)؛ SSRF روی URL سایت (T14)؛ **انتشار از چت agent ممنوع** — فقط جریان تأیید ثبت‌شده.
+
+**برش‌های پیشنهادی (به ترتیب):**
+
+1. **M4.1 — CMS اختصاصی (انجام‌شده 2026-12-01، بدون سایت زنده):** adapter `cms` + SSRF + آزمون mock؛ وردپرس ساخته نشد (ADR-034).
+2. **M4.2 — جفت‌سازی Telegram (انجام‌شده 2026-12-02، mock):** کد pair، vault توکن، polling worker، رد ناشناس/TTL، `/stop` بدون LLM؛ بدون ربات زنده.
+3. **M4.3 — فرمان‌های مدیریتی (انجام‌شده 2026-12-02، mock):** `/brand` زمینه، `/status`، `/stop` بدون LLM = `policy.paused`؛ دکمهٔ approve با TTL → `decideApproval`. ربات زنده نیست.
+4. **M4.4 — نگاشت مسیر (جزئی 2026-12-02، mock):** فیلدهای مسیر + SSRF مسیر + فرم داشبورد. **مانده:** HTTPS staging زنده + token در فرم (نه چت) + OpenAPI اگر JSON فرق دارد؛ رسانه حدس زده نشد.
+5. **M4.5 — دروازهٔ M4:** سناریو end-to-end روی staging (نه production شبکهٔ اجتماعی)؛ `M4.md` + evidence؛ به‌روزرسانی PROGRESS.
+
+**مسیرهای مرجع:** `packages/connectors/cms/README.md`، ADR-034، `packages/connectors/telegram/README.md`.
+
+---
+
+### M5 — Instagram و LinkedIn publishing منتخب
+
+**درورازه:** اثبات هر قابلیت روی حساب **مجاز**؛ بقیه manual/blocked واقعی (نه ادعای «پشتیبانی کامل»).
+
+**وابستگی:** M4.
+
+**موانع:** OAuth Meta/LinkedIn، scopeها، سیاست `draft_only` و سقف بودجه مالک؛ Zernio عمداً پیش‌فرض **استفاده نمی‌شود** (جدول تصمیم‌های باز PROGRESS).
+
+**برش‌های پیشنهادی:**
+
+1. Manifest + health برای `packages/connectors/instagram` و `linkedin`؛ بدون فعال‌سازی تا مدرک scope.
+2. مسیر **manual**: تکمیل ManualTask + ثبت URL پست (طراحی در M3.5 به M5 موکول شد) روی connection هدف.
+3. یک action منتخب (مثلاً feed post یا carousel) با fake → سپس sandbox حساب مالک؛ evidence جدا برای `doc_supported` vs `account_verified`.
+4. URL امضاشدهٔ دارایی برای آپلود رسانه (موکول از ADR-031).
+5. `M5.md` + به‌روزرسانی capability register فقط با evidence.
+
+**نکته:** بستهٔ ZIP دستی (`downloadContentPackage`) همین حالا مسیر رسمی پیش از M5 است (ADR-019).
+
+---
+
+### M6 — inbox، CRM، WhatsApp و MCP
+
+**وابستگی:** M4 (جداسازی ورودی‌ها و policy یکسان).
+
+**موانع:** شماره/API واتساپ؛ طراحی MCP بدون دور زدن approval.
+
+**برش‌های پیشنهادی:**
+
+1. مدل دادهٔ inbox/مخاطب (migration) با RLS؛ تفکیک owner vs customer.
+2. WhatsApp connector scaffold + manual echo path.
+3. MCP tools فقط read + پیشنهاد ActionIntent (نه execute مستقیم).
+4. آزمون A25/A06 در THREAT-MODEL.
+
+---
+
+### M7 — سئو، گزارش، ویرگول، بستهٔ تبلیغات، Canva Free
+
+**وابستگی:** M5 + M6.
+
+**محدودیت:** Canva **فقط Free**؛ بدون AI image؛ تبلیغات read-only/ثبت attribution.
+
+**برش‌های پیشنهادی:**
+
+1. workflow سئو + فیلدهای meta روی همان API سایت (بعد از M4.4).
+2. گزارش هفتگی واقعی (نه فقط sample) با اتصال analytics در صورت دسترسی.
+3. virgool/ads connector README → implementation با blocked_external پیش‌فرض.
+4. UI بودجه/ledger (موکول از M2).
+
+---
+
+### M8 — سخت‌سازی، backup/restore، deployment، راهنمای کامل مالک
+
+**وابستگی:** M7.
+
+**برش‌های پیشنهادی:**
+
+1. backup/restore بدون Docker (روش local مالک)؛ retention ۹۰/۳۰/۳۶۵ (تأیید مالک).
+2. استقرار server vs local؛ webhook Telegram در production.
+3. بازبینی مرورگری **همهٔ صفحات** (موکول از M1).
+4. اجرای سناریوهای acceptance کامل + تکمیل `docs/user-guide/`.
+5. اجرای migration 0003 و brand:import در چک‌لیست تحویل.
+
+---
+
+## ۶. توصیهٔ واحد برای برش **بعدی**
+
+**M4.4b / دروازه:** نشانی HTTPS staging و (در صورت تفاوت با studio-article-v1) مسیرها یا OpenAPI. توکن را در چت نفرستید؛ در فرم اتصال داشبورد ذخیره شود.
+
+بدون آن، M4.5 (لینک واقعی مقاله) بسته نمی‌شود. رسانه تا سند API مالک ساخته نمی‌شود.
+
+---
+
+## ۷. فهرست مسیرهای کلیدی (grep-friendly)
+
+| حوزه | مسیر |
+|---|---|
+| migrations | `packages/data/migrations/0001_core.sql` … `0005_telegram_context.sql` |
+| execution / publish | `packages/orchestration/src/execution.ts`، `apps/worker/src/main.ts` |
+| media / render | `packages/media/`، `workflows/src/editorial/visual-render.ts` |
+| fake + cms (cms فقط mock تا آزمون حساب) | `packages/connectors/fake/src/`، `packages/connectors/cms/src/` |
+| telegram (mock؛ ربات زنده نیست) | `packages/connectors/telegram/src/`، `packages/orchestration/src/telegram.ts` |
+| wordpress (فقط spec؛ استفاده نمی‌شود) | `packages/connectors/cms/wordpress/README.md` |
+| acceptance tests | `tests/acceptance/m0-gate.test.ts` … `m3-gate.test.ts`، `m2-execution.test.ts`، `m4-telegram.test.ts` |
+| guard | `.claude/hooks/guard.mjs` |
+
+---
+
+## ۸. Work log / Changelog
+
+_(جدیدترین ورودی در **بالای** این بخش اضافه شود.)_
+
+### 2026-12-02 — Cursor Grok 4.6 — رفع پرش setup→login
+
+- **هدف برش:** صفحهٔ `/setup` بلافاصله به `/login` نرود تا مالک بتواند حساب اول را بسازد.
+- **فایل‌های اصلی:** `apps/dashboard/src/app/(auth)/setup/page.tsx`، `apps/dashboard/src/lib/session.tsx`، `packages/data/src/repos/identity.ts`
+- **فرمان‌های آزمون:** در این برش suite کامل اجرا نشد (رفع UI/redirect).
+- **محیط:** Windows 11، داشبورد محلی `pnpm dev`
+- **نتیجه:** partial — redirect خودکار از setup به login حذف شد؛ اگر حساب از قبل در Postgres محلی باشد، بنر + دکمهٔ ورود نشان داده می‌شود. رمز پیش‌فرض وجود ندارد.
+- **مانع‌ها:** اگر مالک رمز را به خاطر ندارد باید دادهٔ Postgres محلی را خودش خالی کند؛ از این چت reset نمی‌شود.
+- **برش پیشنهادی بعدی:** ساخت حساب مالک در مرورگر؛ سپس M4.4b با token در فرم داشبورد (نه در چت)
+
+### 2026-12-02 — Cursor Grok 4.6 — M4.4 نگاشت مسیر CMS (mock)
+
+- **هدف برش:** بدون سایت زنده، نگاشت `inspect_path`/`draft_path`/`publish_path`/`status_path` را قابل استفاده و امن کردن.
+- **فایل‌های اصلی:** `packages/security/src/outbound-url.ts` (`assertRelativeApiPath`)، `packages/connectors/cms/src/`، فرم cms در `apps/dashboard/.../connections/page.tsx`؛ اصلاح مسابقهٔ A03 در `packages/orchestration/src/execution.ts` (unique live در دوبار کلیک همان کلید → replay نه CONFLICT)
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm test` → **۲۸۲ از ۲۸۲** موفق، صفر skip
+- **محیط:** Windows 11، Node 26، HTTP ساختگی ‎.invalid؛ هیچ سایت واقعی صدا زده نشد
+- **نتیجه:** passed (نگاشت mock). اتصال staging verified نیست.
+- **مانع‌ها:** نشانی/token/OpenAPI staging مالک؛ رسانه حدس زده نشد؛ فرم اتصال در مرورگر بازبینی نشد
+- **برش پیشنهادی بعدی:** M4.4b اتصال زنده وقتی مالک HTTPS staging را در داشبورد بسازد
+
+### 2026-12-02 — Cursor Grok 4.6 — M4.3 فرمان تلگرام (mock)
+
+- **هدف برش:** فرمان مالک pairشده بدون LLM؛ زمینهٔ برند الزامی؛ توقف = همان سیاست داشبورد؛ تأیید Intent فقط از مسیر `decideApproval`.
+- **فایل‌های اصلی:** `packages/data/migrations/0005_telegram_context.sql`، `packages/orchestration/src/telegram.ts`، `packages/orchestration/src/execution.ts` (`findIntentInWorkspace`)، `packages/contracts/src/api.ts` (TelegramOwnerStatus)، `tests/acceptance/m4-telegram.test.ts`
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:generate`؛ `pnpm test` → **۲۷۹ از ۲۷۹** موفق، صفر skip
+- **محیط:** Windows 11، Node 26، PostgreSQL توکار، Bot API ساختگی؛ بدون api.telegram.org
+- **نتیجه:** passed (کد + mock). تأیید زنده روی قصد انتشار واقعی در این برش ساخته نشد (بدون generate_drafts).
+- **مانع‌ها:** توکن ربات زنده؛ نشانی staging برای M4.4؛ کارت تلگرام در مرورگر بازبینی نشد
+- **برش پیشنهادی بعدی:** M4.4 نگاشت OpenAPI/مسیر سایت staging وقتی مالک بدهد
+- **یادداشت:** `/stop` دیگر همهٔ فضای کاری را هدف نمی‌گیرد؛ بدون `/brand` رد می‌شود. Resume از داشبورد است.
+
+### 2026-12-02 — Cursor Grok 4.6 — M4.2 جفت‌سازی تلگرام (mock)
+
+- **هدف برش:** pair مالک با Bot API ساختگی؛ بدون ربات زنده و بدون ارسال از این چت.
+- **فایل‌های اصلی:** `packages/data/migrations/0004_telegram.sql`، `packages/data/src/repos/telegram.ts`، `packages/connectors/telegram/src/`، `packages/orchestration/src/telegram.ts`، مسیرهای `telegram*` در `packages/contracts/src/api.ts`، `apps/api/src/app.ts`، `apps/worker/src/main.ts`، کارت داشبورد در `apps/dashboard/src/app/(app)/page.tsx`، `tests/acceptance/m4-telegram.test.ts`، `tests/support/harness.ts` (TelegramMock)
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:generate`؛ `pnpm test` → **۲۷۶ از ۲۷۶** موفق، صفر skip
+- **محیط:** Windows 11، Node 26، PostgreSQL توکار، `https://telegram.example.invalid` + fetch ساختگی؛ بدون api.telegram.org
+- **نتیجه:** passed (کد + mock). pair زنده verified نیست.
+- **مانع‌ها:** `NO_BOT_TOKEN` برای ربات مالک؛ فرمان‌های مدیریتی کامل (M4.3)؛ webhook (M8)؛ کارت تلگرام در مرورگر بازبینی نشد
+- **برش پیشنهادی بعدی:** M4.3 فرمان‌ها → ActionIntent؛ یا M4.4 وقتی مالک مسیر API سایت را بدهد
+- **یادداشت:** توکن در vault با AAD `brand_id=workspace_id`؛ هویت pair با `telegram_user_id` است نه username؛ `/stop` بدون LLM ثبت audit می‌شود ولی هنوز Intent اجرایی نمی‌سازد.
+
+### 2026-12-01 — Cursor Grok 4.6 — M4.1 کانکتور سایت اختصاصی
+
+- **هدف برش:** با تصمیم مالک (سایت‌ها وردپرس نیستند و API دارند) مسیر مقاله را روی `cms` پیاده کردن؛ نه WordPress و نه MCP روی هر سایت.
+- **فایل‌های اصلی:** `packages/connectors/cms/src/`، `packages/security/src/outbound-url.ts`، `packages/orchestration/src/index.ts`، `packages/data/src/repos/identity.ts` (ساعت نشست برای آزمون)، داشبورد اتصال cms، ADR-034، `M4.md`
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm test` → **۲۶۹ از ۲۶۹** موفق، صفر skip (۲۵۵ قبلی + آزمون‌های cms/SSRF)
+- **محیط:** Windows 11، Node 26، PostgreSQL توکار، HTTP ساختگی؛ بدون سایت زنده
+- **نتیجه:** passed (کد + mock). اتصال واقعی verified نیست.
+- **مانع‌ها:** نشانی staging و token/OpenAPI سایت مالک نیست؛ تلگرام شروع نشده؛ فرم اتصال cms در مرورگر بازبینی نشد
+- **برش پیشنهادی بعدی:** M4.2 تلگرام mock؛ یا M4.4 وقتی مالک مسیر API واقعی را بدهد
+- **یادداشت:** انقضای نشست با `deps.now()` مقایسه می‌شود نه `now()` پستگرس؛ ساعت فریز آزمون (2026-11-11) بعد از ۷ روز تقویم واقعی نشست را مرده نشان می‌داد.
+
+### 2026-12-01 — Cursor implementer agent — حذف STATUS-REPORT
+
+- **هدف برش:** حذف `STATUS-REPORT.md` (اسنپ‌شات یک‌بارهٔ 2026-11-14 با M3 not_started)؛ منبع حقیقت فقط `WORK-REPORT.md` + `PROGRESS.md`.
+- **فایل‌ها:** حذف `docs/implementation/STATUS-REPORT.md`؛ به‌روزرسانی این changelog؛ هیچ spec پذیرشی نام این فایل را نمی‌خواهد.
+- **آزمون:** اجرا نشد (فقط مستندات).
+- **نتیجه:** passed (مستندات).
+- **مانع:** —
+- **بعدی:** M4.1 طبق بخش ۶.
+
+### 2026-12-01 — Cursor implementer agent — مستندات handoff
+
+- **هدف برش:** ایجاد `WORK-REPORT.md` و همگام‌سازی PROGRESS/README/AGENTS برای agentهای بعدی.
+- **فایل‌ها:** `docs/implementation/WORK-REPORT.md` (جدید)، `PROGRESS.md`، `README.md`، `AGENTS.md`.
+- **آزمون:** اجرا نشد (فقط مستندات).
+- **نتیجه:** passed (مستندات).
+- **مانع:** —
+- **بعدی:** M4.1 طبق بخش ۶.
+
+### 2026-11-18 — (خلاصهٔ تاریخی) — بستن M3
+
+- **خلاصه:** M3.1–M3.6 passed؛ ۲۵۵ آزمون؛ eval برند واقعی و m3-gate. جزئیات: [M3.md](M3.md)، [evidence/M3/m3-gate.md](evidence/M3/m3-gate.md).
+- **مانع باز:** migration 0003 و brand:import روی DB مالک؛ worker برای رندر/متن.
+
+### 2026-11-14 — (خلاصهٔ تاریخی) — بستن M1 و M2
+
+- **خلاصه:** M1 ۱۵۴/۱۵۴؛ M2 ۱۶۸/۱۶۸ با fake و PostgreSQL توکار. [M1.md](M1.md)، [M2.md](M2.md).
+
+### 2026-11-11 — (خلاصهٔ تاریخی) — بستن M0
+
+- **خلاصه:** دروازه ۱۲/۱۲؛ قراردادها و capability register. [M0.md](M0.md).
+### 2026-12-02 - Codex - بازیابی ورود محلی
+
+- **Milestone:** ابزار تعمیر حساب مالک موجود، بدون پاک کردن workspace و برندها.
+- **فایل‌ها:** `infra/local/reset-owner.ts`، `infra/README.md`، `docs/implementation/PROGRESS.md`، همین گزارش.
+- **آزمون:** `node --check infra/local/reset-owner.ts` و `tsc --noEmit -p tsconfig.json` موفق؛ `db:status` توقف پایگاه داده را نشان داد.
+- **نتیجه و مانع:** `db:start` با کد ۱ از `pg_ctl` متوقف شد؛ تغییر حساب در DB انجام نشد. هیچ رمز خام یا هش در مخزن و گزارش ثبت نشد.
+- **برش بعدی:** راه‌اندازی پایگاه دادهٔ محلی در محیط مالک، اجرای فرمان بازیابی و بررسی ورود.

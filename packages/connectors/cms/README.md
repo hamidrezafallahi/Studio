@@ -1,9 +1,34 @@
-# درگاه CMS
-فرم: URL سایت، نوع CMS یا auto-detect، auth روش، username، application password/token یا browser-login، نقش، staging URL و allowed_paths.
-تست ابتدا read-only، تشخیص capability واقعی برای draft/publish/update/media/metadata/redirect/settings.
-port: inspectSite، listContent، createDraft، updateDraft، uploadAsset، preview، publish، getRevision، restoreRevision، getSeoFields.
-adapter سایت اختصاصی با قرارداد API مالک؛ نبود API با task دستی یا مرورگر کنترل‌شدهٔ CMS مالک، با session امن و 2FA انسانی.
-اجرای مرورگر فقط روی دامنهٔ مشخص و snapshot قبل/بعد؛ دخالت انسان در تغییر layout/صفحهٔ login و CAPTCHA.
-مجوز author/editor برای محتوا کافی است اگر CMS اجازه دهد؛ admin فقط برای تغییر فنی نیازمند آن و با دامنهٔ عمل روشن.
-هر تغییر مجموعهٔ ChangeSet دارد: قبل، بعد، هدف، ریسک، backup_ref و rollback plan.
-پذیرش: نسخهٔ سایت بدون endpoint استاندارد «متصل و کامل» نشان داده نشود؛ تغییر هم‌زمان انسان conflict ایجاد کند.
+# درگاه سایت اختصاصی (API مقاله)
+
+مالک در ۱۴۰۴-۰۹-۱۰ / 2026-12-01 اعلام کرد سایت‌ها **وردپرس نیستند** و API خودشان را دارند. مسیر پیش‌فرض M4 همین adapter است (`provider_id: cms`)، نه WordPress.
+
+## قرارداد `studio-article-v1`
+
+سایت HTTPS عمومی این مسیرها را پیاده می‌کند (یا معادل را در `config` اتصال نگاشت می‌کند). راز فقط Bearer از vault؛ در log نمی‌آید.
+
+| عمل استودیو | پیش‌فرض | بدنه / پاسخ |
+|---|---|---|
+| `site_inspect` | `GET /studio/v1/health` | `{ "ok": true, "protocol": "studio-article-v1", "site_label"?: string }` |
+| `draft_write` / `article_publish` | `POST /studio/v1/articles` | عنوان، متن، `status`: `draft` یا `published`، `studio_intent_id`، `content_hash`؛ هدر `Idempotency-Key` |
+| تکمیل انتشار اگر پاسخ هنوز draft باشد | `POST /studio/v1/articles/{id}/publish` | `{ content_hash }` |
+| `getOperationStatus` | `GET /studio/v1/operations/{key}` | همان شکل مقاله: `{ id, url, status }` |
+
+هدرها: `Authorization: Bearer <token>`، `X-Studio-Protocol: studio-article-v1`، `Accept: application/json`.
+
+تنظیم اتصال (فقط رشته/عدد/بولی طبق API): `base_url` (الزامی، HTTPS عمومی)، اختیاری `inspect_path`، `draft_path`، `publish_path`، `status_path`.
+
+مسیرها باید نسبی باشند (`/…`)، بدون `//` و بدون scheme. فقط جانشین `{id}` و `{key}` مجاز است. فرم داشبورد همین فیلدها را می‌گیرد.
+
+اگر API سایت شکل دیگری دارد، فقط همین مسیرها را نگاشت کنید؛ قرارداد فیلد JSON را حدس نزنید. رسانهٔ مقاله تا OpenAPI مالک ثبت نشود ساخته نمی‌شود. تا آزمون حساب، `account_evidence` ‏`not_run` است.
+
+## امنیت
+
+URL با محافظ SSRF (`assertPublicHttpsUrl`): فقط https، بدون credential، بدون لوکال/IP خصوصی. `fetch` با `redirect: error`. دامنهٔ `.invalid` فقط آزمون.
+
+port کانکتور: همان `ConnectorPort`؛ انتشار فقط پس از ActionIntent و تأیید نسخه.
+
+## وردپرس
+
+`packages/connectors/cms/wordpress/README.md` فقط سند اختیاری است؛ adapter اجرایی ندارد.
+
+پذیرش این برش: آزمون mock (happy، auth، quota، rate limit، unknown، SSRF). اتصال زنده و لینک واقعی روی staging مالک هنوز انجام نشده است.

@@ -1,0 +1,13 @@
+{
+  "name": "@studio/connector-telegram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "کلاینت Bot API تلگرام برای کنترل مالک؛ آزمون mock گواه اتصال زنده نیست",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@studio/contracts": "workspace:*"
+  }
+}

@@ -224,21 +224,50 @@ export default function ConnectionsPage() {
   const connections = useQuery(`connections:${brandId}`, () => api('listConnections', { params }));
   const providers = useQuery('providers', () => api('listProviders'));
   const [adding, setAdding] = useState<ProviderCatalogEntry | null>(null);
-  const [form, setForm] = useState({ label: '', scenario: 'happy', secret: '' });
+  const emptyForm = {
+    label: '',
+    scenario: 'happy',
+    secret: '',
+    base_url: '',
+    inspect_path: '',
+    draft_path: '',
+    publish_path: '',
+    status_path: '',
+  };
+  const [form, setForm] = useState(emptyForm);
+  const addingCms = adding?.manifest.provider_id === 'cms';
 
   const create = useMutation(async () => {
     if (!adding) return;
+    const config: Record<string, string> = {};
+    if (addingCms) {
+      config.base_url = form.base_url.trim();
+      const paths = {
+        inspect_path: form.inspect_path,
+        draft_path: form.draft_path,
+        publish_path: form.publish_path,
+        status_path: form.status_path,
+      } as const;
+      for (const [key, value] of Object.entries(paths)) {
+        const trimmed = value.trim();
+        if (trimmed) config[key] = trimmed;
+      }
+    }
+    else if (adding.manifest.is_sample) {
+      config.scenario = form.scenario;
+      config.channel = 'instagram';
+    }
     await api('createConnection', {
       params,
       body: {
         provider: adding.manifest.provider_id,
         ...(form.label.trim() ? { label: form.label.trim() } : {}),
-        config: { scenario: form.scenario, channel: 'instagram' },
+        ...(Object.keys(config).length > 0 ? { config } : {}),
         ...(form.secret ? { secret: form.secret } : {}),
       },
     });
     // راز پس از ارسال از حافظهٔ صفحه پاک می‌شود و دیگر قابل دیدن نیست.
-    setForm({ label: '', scenario: 'happy', secret: '' });
+    setForm(emptyForm);
     setAdding(null);
     connections.reload();
   });
@@ -291,6 +320,7 @@ export default function ConnectionsPage() {
                 entry={entry}
                 onAdd={() => {
                   create.reset();
+                  setForm(emptyForm);
                   setAdding(entry);
                 }}
               />
@@ -345,9 +375,77 @@ export default function ConnectionsPage() {
               )}
             </Field>
           ) : null}
+          {addingCms ? (
+            <>
+              <Field
+                label="نشانی پایهٔ HTTPS API"
+                hint="فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."
+              >
+                {(props) => (
+                  <input
+                    {...props}
+                    className="input input--ltr"
+                    type="url"
+                    dir="ltr"
+                    placeholder="https://www.example.com"
+                    value={form.base_url}
+                    onChange={(event) => setForm((previous) => ({ ...previous, base_url: event.target.value }))}
+                  />
+                )}
+              </Field>
+              <Field label="مسیر سلامت" optional hint="پیش‌فرض /studio/v1/health">
+                {(props) => (
+                  <input
+                    {...props}
+                    className="input input--ltr"
+                    dir="ltr"
+                    placeholder="/studio/v1/health"
+                    value={form.inspect_path}
+                    onChange={(event) => setForm((previous) => ({ ...previous, inspect_path: event.target.value }))}
+                  />
+                )}
+              </Field>
+              <Field label="مسیر پیش‌نویس" optional hint="پیش‌فرض /studio/v1/articles">
+                {(props) => (
+                  <input
+                    {...props}
+                    className="input input--ltr"
+                    dir="ltr"
+                    placeholder="/studio/v1/articles"
+                    value={form.draft_path}
+                    onChange={(event) => setForm((previous) => ({ ...previous, draft_path: event.target.value }))}
+                  />
+                )}
+              </Field>
+              <Field label="مسیر انتشار" optional hint="جانشین {id}؛ پیش‌فرض /studio/v1/articles/{id}/publish">
+                {(props) => (
+                  <input
+                    {...props}
+                    className="input input--ltr"
+                    dir="ltr"
+                    placeholder="/studio/v1/articles/{id}/publish"
+                    value={form.publish_path}
+                    onChange={(event) => setForm((previous) => ({ ...previous, publish_path: event.target.value }))}
+                  />
+                )}
+              </Field>
+              <Field label="مسیر وضعیت عملیات" optional hint="جانشین {key}؛ پیش‌فرض /studio/v1/operations/{key}">
+                {(props) => (
+                  <input
+                    {...props}
+                    className="input input--ltr"
+                    dir="ltr"
+                    placeholder="/studio/v1/operations/{key}"
+                    value={form.status_path}
+                    onChange={(event) => setForm((previous) => ({ ...previous, status_path: event.target.value }))}
+                  />
+                )}
+              </Field>
+            </>
+          ) : null}
           <Field
-            label="راز اتصال"
-            optional
+            label={addingCms ? 'کلید API سایت' : 'راز اتصال'}
+            optional={!addingCms}
             hint="فقط از همین فرم گرفته می‌شود، بلافاصله رمزگذاری می‌شود و پس از ذخیره دیگر نمایش داده نمی‌شود. راز را در گفتگو یا فایل‌های پروژه ننویسید."
           >
             {(props) => (

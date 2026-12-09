@@ -1,7 +1,9 @@
 import { ModelGateway, createOpenRouterProvider, templateProvider, type ModelProvider } from '@studio/ai';
 import { loadCapabilityRegister, loadIndustryPacks, summarizePack, type RuntimeConfig } from '@studio/config';
 import { ConnectorRegistry } from '@studio/connectors';
+import { createCmsConnector } from '@studio/connector-cms';
 import { createFakeConnector, FakeProviderState } from '@studio/connector-fake';
+import { createTelegramApi, type TelegramFetch } from '@studio/connector-telegram';
 import { StudioError, type IndustryPack, type IndustryPackSummary } from '@studio/contracts';
 import { join } from 'node:path';
 import { Database } from '@studio/data';
@@ -18,6 +20,7 @@ import { createPlanningService } from './planning.ts';
 import { createReportService } from './reports.ts';
 import { createRunService } from './runs.ts';
 import { createSampleDataService } from './sample-data.ts';
+import { createTelegramService } from './telegram.ts';
 import { createVisualService } from './visuals.ts';
 
 export type { Access, AuthenticatedSession, IssuedSession } from './auth.ts';
@@ -49,11 +52,13 @@ export function createStudio(deps: StudioDeps, options: { faults?: ExecutionFaul
   const sampleData = createSampleDataService(deps, brands, connections);
   const brandImport = createBrandImportService(deps, brands);
   const assets = createAssetService(deps, brands);
+  const telegram = createTelegramService(deps, deps.telegramApi, { brands, execution });
 
   return {
     deps,
     auth,
     assets,
+    telegram,
     brands,
     brandImport,
     connections,
@@ -96,6 +101,9 @@ export interface StudioOptions {
   models?: ModelGateway;
   /** ریشهٔ ذخیرهٔ دارایی؛ پیش‌فرض STUDIO_HOME/assets. */
   assetRoot?: string;
+  /** فقط آزمون: fetch و origin Bot API تلگرام (گواه ربات زنده نیست). */
+  telegramFetch?: TelegramFetch;
+  telegramApiOrigin?: string;
 }
 
 /**
@@ -117,14 +125,19 @@ export function createModelGateway(config: RuntimeConfig, env: NodeJS.ProcessEnv
 export function createStudioFromConfig(options: StudioOptions): Studio {
   const { config } = options;
   const connectors = new ConnectorRegistry();
-  // تنها adapter اجرایی این نسخه کانکتور نمونه است؛ کانکتورهای واقعی فقط پس از اثبات اضافه می‌شوند.
   connectors.register(createFakeConnector(options.fakeState ?? new FakeProviderState()));
+  // CMS اختصاصی: adapter اجرایی است ولی بدون آزمون حساب verified نیست (mock در آزمون‌ها گواه زنده نیست).
+  connectors.register(createCmsConnector());
   return createStudio({
     db: new Database(options.databaseUrl, { applicationName: options.applicationName ?? 'studio-api' }),
     vault: createVault(options.masterKey ?? loadMasterKey(config.home)),
     packs: loadIndustryPacks(),
     register: loadCapabilityRegister(),
     connectors,
+    telegramApi: createTelegramApi({
+      fetch: options.telegramFetch,
+      origin: options.telegramApiOrigin,
+    }),
     models: options.models ?? createModelGateway(config),
     assets: new AssetStore(options.assetRoot ?? join(config.home, 'assets')),
     render: {

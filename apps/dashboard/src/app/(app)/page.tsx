@@ -2,10 +2,11 @@
 
 import { AUTHORITY_MODE_LABEL_FA, type BrandOverview } from '@studio/contracts';
 import Link from 'next/link';
-import { Badge, Banner, Button, EmptyState, ErrorNote, PageHeader, QueryView, SampleBadge } from '@/components/ui.tsx';
+import { Badge, Banner, Button, EmptyState, ErrorNote, Field, PageHeader, QueryView, SampleBadge } from '@/components/ui.tsx';
 import { api } from '@/lib/api.ts';
 import { faNumber, formatDateTime } from '@/lib/format.ts';
 import { useMutation, useQuery } from '@/lib/hooks.ts';
+import { useState } from 'react';
 import { useReadySession, useSession } from '@/lib/session.tsx';
 
 function BrandCard({ item, calendar }: { item: BrandOverview; calendar: 'persian' | 'gregory' }) {
@@ -55,6 +56,72 @@ function BrandCard({ item, calendar }: { item: BrandOverview; calendar: 'persian
   );
 }
 
+function TelegramCard({ workspaceId }: { workspaceId: string }) {
+  const params = { workspace_id: workspaceId };
+  const status = useQuery(`telegram:${workspaceId}`, () => api('telegramStatus', { params }));
+  const [token, setToken] = useState('');
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const save = useMutation(async () => {
+    await api('saveTelegramToken', { params, body: { token } });
+    setToken('');
+    status.reload();
+  });
+  const pair = useMutation(async () => {
+    const result = await api('createTelegramPairCode', { params });
+    setPairCode(result.code);
+    status.reload();
+  });
+  return (
+    <div className="card stack">
+      <h2>تلگرام مالک</h2>
+      <p className="small muted">
+        ربات فقط پس از کد یک‌بارمصرف در گفتگوی خصوصی جفت می‌شود. Username معیار هویت نیست. توکن ذخیره می‌شود و نمایش
+        داده نمی‌شود.
+      </p>
+      <QueryView query={status}>
+        {(data) => (
+          <p className="small">
+            وضعیت:{' '}
+            {data.paired ? 'جفت‌شده' : data.has_token ? 'نیاز به کد جفت‌سازی' : 'توکن ربات ذخیره نشده'}
+            {data.selected_brand_name ? ` — برند چت: ${data.selected_brand_name}` : ''}
+            {data.last_error_code ? ` — ${data.last_error_code}` : ''}
+          </p>
+        )}
+      </QueryView>
+      <Field label="توکن ربات" hint="فقط از این فرم؛ در گفتگو ننویسید.">
+        {(props) => (
+          <input
+            {...props}
+            className="input input--ltr"
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+          />
+        )}
+      </Field>
+      <div className="row">
+        <Button
+          pending={save.pending}
+          onClick={() => void save.run()}
+          disabledReason={token.trim().length < 20 ? 'توکن ربات را از BotFather در همین فرم وارد کنید.' : undefined}
+        >
+          ذخیره و آزمون
+        </Button>
+        <Button pending={pair.pending} onClick={() => void pair.run()}>
+          ساخت کد جفت‌سازی
+        </Button>
+      </div>
+      {pairCode ? (
+        <Banner tone="info">
+          این کد را در گفتگوی خصوصی ربات بفرستید (۱۰ دقیقه، یک‌بار). کد: <span className="ltr">{pairCode}</span>
+        </Banner>
+      ) : null}
+      <ErrorNote error={save.error ?? pair.error} />
+    </div>
+  );
+}
+
 export default function OverviewPage() {
   const { workspaceId, setup } = useReadySession();
   const { calendar, reloadBrands } = useSession();
@@ -79,6 +146,7 @@ export default function OverviewPage() {
         }
       />
       <ErrorNote error={seed.error} />
+      <TelegramCard workspaceId={workspaceId} />
       <QueryView query={overview}>
         {(data) =>
           data.brands.length === 0 ? (

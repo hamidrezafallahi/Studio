@@ -1,6 +1,6 @@
 'use client';
 
-import type { BrandSummary, SessionInfo, SetupStatus } from '@studio/contracts';
+import { SetupStatus, type BrandSummary, type SessionInfo } from '@studio/contracts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiFailure, api, setCsrfToken } from './api.ts';
 import type { CalendarMode } from './format.ts';
@@ -32,7 +32,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const setup = await api('setupStatus');
+      const raw = await api('setupStatus');
+      const parsed = SetupStatus.safeParse(raw);
+      if (!parsed.success) {
+        throw new ApiFailure({
+          code: 'INTERNAL',
+          status: 500,
+          message: 'پاسخ وضعیت راه‌اندازی با قرارداد نمی‌خواند. اجرای API را بررسی کنید.',
+        });
+      }
+      const setup = parsed.data;
       if (setup.needs_owner_setup) {
         setCsrfToken(null);
         setState({ status: 'anonymous', setup });

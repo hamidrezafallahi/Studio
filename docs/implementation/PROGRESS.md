@@ -1,4 +1,7 @@
 # وضعیت ساخت
+
+**گزارش کار agentها (الزامی):** قبل از پیاده‌سازی [WORK-REPORT.md](WORK-REPORT.md) را بخوانید؛ پس از هر برش ورودی جدید در بخش Work log همان فایل اضافه کنید (who/when/what/tests/blockers/next). این جدول فقط وضعیت خلاصه است — روایت کامل و برش‌های بعدی در WORK-REPORT.
+
 وضعیت‌ها: not_started / in_progress / blocked_external / passed / failed.
 آزمون‌هایی که با محیط fake اجرا شده‌اند با همین برچسب ثبت می‌شوند و گواه اتصال واقعی به هیچ سرویس بیرونی نیستند. skip هرگز pass حساب نمی‌شود.
 
@@ -8,7 +11,7 @@
 | M1 monorepo، ورود مالک، DB، چند برند پویا، چهار pack، UI فارسی، fake connector | passed | 2026-11-14 | fb34af8 | `node scripts/run-tests.ts` → ۱۵۴ از ۱۵۴ موفق، صفر skip؛ `pnpm typecheck` بدون خطا | Windows 11 x64، Node 26.4.0، PostgreSQL توکار، fake | [M1.md](M1.md)، [evidence/M1/full-run.txt](evidence/M1/full-run.txt) | بازبینی مرورگری کامل همهٔ صفحه‌ها و چند بهبود UI به M8 منتقل شد (M1.md) |
 | M2 ActionIntent، approvals، budget/funding، outbox، worker، تقویم، pause و retry | passed | 2026-11-14 | (همین commit) | `node scripts/run-tests.ts` → ۱۶۸ از ۱۶۸ موفق (۱۳ آزمون پذیرش M2)، صفر skip؛ `pnpm build` موفق | همان؛ کانکتور fake | [M2.md](M2.md)، [evidence/M2/full-run.txt](evidence/M2/full-run.txt) | adapter واقعی وجود ندارد؛ UI بودجه و قواعد auto_scoped به بعد |
 | M3 تولید متن، رندر تصویر/ویدئو، asset versioning و QA | passed | 2026-11-18 | M3.1: 054d3e2؛ M3.2: c25465d؛ M3.3: a2b5f80؛ M3.4: 2974459؛ M3.5: a6ec0ef؛ M3.6: ثبت‌نشده (درخت کاری) | M3.1: `pnpm typecheck` بدون خطا؛ `pnpm test` → ۱۸۶ از ۱۸۶ موفق؛ `pnpm eval:text` روی برند واقعی → کاروسل فارسی با مدل رایگان، QA pass، هزینه ۰. M3.2: `pnpm typecheck` و `pnpm contracts:check` بدون خطا؛ `pnpm test` → ۲۰۹ از ۲۰۹ موفق، صفر skip ([evidence/M3/m3.2-full-run.txt](evidence/M3/m3.2-full-run.txt)). M3.3: `pnpm typecheck` بدون خطا؛ `pnpm test` → ۲۲۳ از ۲۲۳ موفق، صفر skip ([evidence/M3/m3.3-full-run.txt](evidence/M3/m3.3-full-run.txt))؛ رندر نمونهٔ برند واقعی بازبینی چشمی شد. M3.4: `pnpm test` → ۲۳۷ از ۲۳۷ موفق، صفر skip ([evidence/M3/m3.4-full-run.txt](evidence/M3/m3.4-full-run.txt))؛ ریلز نمونه با ffprobe سنجیده و یک فریم آن بازبینی چشمی شد. M3.5: `pnpm test` → ۲۴۳ از ۲۴۳، صفر skip ([evidence/M3/m3.5-full-run.txt](evidence/M3/m3.5-full-run.txt))؛ `pnpm build` موفق؛ بازبینی مرورگری روی نمونهٔ جدا. M3.6: `pnpm test` → ۲۵۵ از ۲۵۵، صفر skip ([evidence/M3/m3-final-run.txt](evidence/M3/m3-final-run.txt))؛ ارزیابی برند واقعی با `pnpm eval:visual` ([m3-gate.md](evidence/M3/m3-gate.md)) | Windows 11، Node 26.4.0، OpenRouter (مدل رایگان واقعی) + آزمون‌های خودکار با fetch ساختگی | ADR-030، `packages/ai/src/openrouter.ts`، ثبت قابلیت `ai/direct/free_api` | M3.1 تولید متن ✔. M3.2 دارایی و نسخه‌بندی ✔ (ADR-031، [M3.md](M3.md)؛ migration 0003 هنوز روی پایگاه دادهٔ محلی مالک اجرا نشده: `pnpm db:migrate`). M3.3 رندر تصویر ✔ (ADR-032؛ Chrome نصب‌شده؛ برای هویت بصری برند واقعی `pnpm brand:import` لازم است). M3.4 ویدئوی ریلز ✔ (ADR-033؛ FFmpeg 9.0). M3.5 داشبورد ✔ (زبانهٔ «تصویر و فایل» و بستهٔ انتشار دستی ZIP؛ ثبت URL به M5). M3.6 پذیرش ✔. محدودیت‌های باز: اجرای تولید متن و رندر درون درخواست HTTP است (ADR-022/032) و با مدل واقعی چند دقیقه طول می‌کشد؛ ثبت URL انتشار دستی به M5؛ migration 0003 و brand:import روی پایگاه دادهٔ مالک اجرا نشده |
-| M4 Telegram مالک و CMS نمونه در staging | not_started (بعدی؛ برنامه منتظر تأیید مالک) | — | — | — | — | — | نیاز به token ربات و سایت staging مالک |
+| M4 Telegram مالک و مقاله روی API سایت اختصاصی | in_progress (M4.1–M4.3 mock؛ M4.4 نگاشت مسیر mock) | 2026-12-02 | ثبت‌نشده | `pnpm test` → ۲۸۲ از ۲۸۲ موفق، صفر skip | Windows؛ mock HTTP؛ بدون ربات/سایت زنده | [WORK-REPORT.md](WORK-REPORT.md)، [M4.md](M4.md)، ADR-034 | M4.4b HTTPS staging + token در فرم داشبورد (نه چت)؛ OpenAPI اگر JSON فرق دارد؛ رسانه تا سند API نه |
 | M5 Instagram و LinkedIn publishing منتخب | not_started | — | — | — | — | — | نیاز به حساب و مجوز پلتفرم |
 | M6 inbox، CRM، WhatsApp و MCP | not_started | — | — | — | — | — | وابسته به M4 |
 | M7 سئو، گزارش، ویرگول، بستهٔ تبلیغات و Canva | not_started | — | — | — | — | — | وابسته به M5 و M6 |
@@ -27,9 +30,14 @@
 | موضوع | پیش‌فرض فعلی | زمان نیاز |
 |---|---|---|
 | محل استقرار نهایی (local یا server) | local ساخته می‌شود؛ server در M8 | پیش از استقرار |
-| نشانی سایت و نوع CMS | بدون اتصال | پیش از M4 |
+| نشانی سایت و نوع CMS | تصمیم: API اختصاصی نه وردپرس (ADR-034). adapter mock آماده؛ بدون URL زنده | پیش از انتشار آزمایشی M4 |
 | token ربات تلگرام و جفت‌سازی مالک | بدون اتصال | M4 |
 | استفاده از Zernio و انتخاب دو حساب سهمیهٔ رایگان | استفاده نمی‌شود | M5 |
 | سقف بودجه و سیاست auto_scoped | free_only و draft_only (M2 ساخته شد؛ مقدار سقف و قاعده‌ها منتظر مالک) | پیش از M5 |
 | تأیید مدت‌های نگهداری داده (۹۰/۳۰/۳۶۵ روز) | همین مقدارها | M8 |
 | آزادکردن فضای درایو C دستگاه ساخت | دادهٔ اجرا روی D منتقل شد | هر زمان |
+
+## بازیابی حساب محلی (۲۰۲۶-۱۲-۰۲)
+- فرمان تعاملی `infra/local/reset-owner.ts` برای تغییر ایمیل و رمز مالک موجود اضافه شد؛ نشست‌های قبلی باطل و داده‌های کاری حفظ می‌شوند.
+- بررسی نوع و نحو موفق بود. اجرای واقعی مسدود ماند: PostgreSQL محلی در `D:\ContentStudio` خاموش است و `pg_ctl` نتوانست آن را از این محیط راه‌اندازی کند.
+- تصمیم باز: علت شکست راه‌اندازی PostgreSQL در این محیط بررسی شود؛ تغییر معماری لازم نیست.

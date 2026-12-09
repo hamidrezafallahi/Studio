@@ -9,6 +9,7 @@ export * as runRepo from './repos/runs.ts';
 export * as recordRepo from './repos/metrics-audit.ts';
 export * as executionRepo from './repos/execution.ts';
 export * as assetRepo from './repos/assets.ts';
+export * as telegramRepo from './repos/telegram.ts';
 export type { BrandRow } from './repos/brands.ts';
 export type { AssetRecord, NewAsset } from './repos/assets.ts';
 export type { ConnectionRow } from './repos/connections.ts';

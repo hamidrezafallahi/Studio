@@ -1,4 +1,5 @@
 # کانکتورها و انتخاب مسیر
+adapterهای اجرایی این نسخه: `fake`، `cms` (مقاله، mock)، و کلاینت تلگرام مالک (جفت‌سازی workspace، mock). وردپرس adapter ندارد (ADR-034).
 هر adapter قرارداد packages/contracts را پیاده کند و manifest شامل provider_id، auth_kind، capabilities، cost_model، docs_url و checked_at داشته باشد.
 انتخاب پیش‌فرض: اتصال رسمی مستقیمِ قابل استفاده و کم‌هزینه؛ واسط فقط با ارزیابی قابلیت/هزینه. Zernio و Postiz اختیاری‌اند.
 هر account/action دقیقاً یک active route دارد. failover فقط وقتی عدم وقوع side effect اثبات شده؛ unknown را به provider دیگر ارسال نکنید.

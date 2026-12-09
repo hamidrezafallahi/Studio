@@ -1,0 +1,19 @@
+{
+  "name": "@studio/connector-cms",
+  "version": "0.1.0",
+  "private": true,
+  "description": "کانکتور مقاله برای سایت اختصاصی با API HTTPS؛ گواه اتصال زنده نیست تا آزمون حساب ثبت شود",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@studio/contracts": "workspace:*",
+    "@studio/connectors": "workspace:*",
+    "@studio/security": "workspace:*"
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "@studio/connector-fake": "workspace:*"
+  }
+}

@@ -216,6 +216,25 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/connectors/cms:
+    dependencies:
+      '@studio/connectors':
+        specifier: workspace:*
+        version: link:..
+      '@studio/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@studio/security':
+        specifier: workspace:*
+        version: link:../../security
+    devDependencies:
+      '@studio/config':
+        specifier: workspace:*
+        version: link:../../../config
+      '@studio/connector-fake':
+        specifier: workspace:*
+        version: link:../fake
+
   packages/connectors/fake:
     dependencies:
       '@studio/connectors':
@@ -228,6 +247,12 @@ importers:
       '@studio/config':
         specifier: workspace:*
         version: link:../../../config
+
+  packages/connectors/telegram:
+    dependencies:
+      '@studio/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
 
   packages/contracts:
     dependencies:
@@ -284,9 +309,15 @@ importers:
       '@studio/config':
         specifier: workspace:*
         version: link:../../config
+      '@studio/connector-cms':
+        specifier: workspace:*
+        version: link:../connectors/cms
       '@studio/connector-fake':
         specifier: workspace:*
         version: link:../connectors/fake
+      '@studio/connector-telegram':
+        specifier: workspace:*
+        version: link:../connectors/telegram
       '@studio/connectors':
         specifier: workspace:*
         version: link:../connectors
@@ -344,6 +375,9 @@ importers:
       '@studio/connector-fake':
         specifier: workspace:*
         version: link:../packages/connectors/fake
+      '@studio/connector-telegram':
+        specifier: workspace:*
+        version: link:../packages/connectors/telegram
       '@studio/connectors':
         specifier: workspace:*
         version: link:../packages/connectors

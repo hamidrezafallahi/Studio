@@ -44,9 +44,9 @@ flowchart LR
 | T09 | ارسال محتوای ویرایش‌شده با تأیید قدیمی | approval وابسته به hash متن، فایل، مقصد، زمان و هزینه | policy، domain | A04 | هش نسخه در M1؛ approval در M2 |
 | T10 | هزینهٔ ناخواسته | free_only پیش‌فرض؛ بدون fallback پولی خودکار؛ رزرو اتمیک بودجه؛ FundingRequest | billing، ai | A09، A10، A23 | M2 و M3 |
 | T11 | Prompt injection در صفحهٔ وب، دایرکت یا خروجی ابزار | استخراج ساخت‌یافته؛ عامل پاسخ مشتری بدون ابزار مدیریتی؛ اعتبارسنجی schema خروجی | agents، ai | A08 | M3 و M6 |
-| T12 | فرمان مدیریتی از طرف مشتری یا غریبه در پیام‌رسان | pair با کد یک‌بارمصرف؛ تفکیک owner و customer؛ دکمهٔ تأیید با TTL | connectors/telegram، policy | A25 | M4 |
-| T13 | webhook جعلی یا تکراری | امضای رسمی provider؛ raw-body؛ dedupe با provider_event_id؛ ضد replay | apps/api | A06، A17 | M4 |
-| T14 | SSRF از طریق URL سایت یا رسانه | فقط http/https؛ بررسی DNS و IP؛ منع loopback/private/link-local و redirect مجدد؛ allowlist دامنهٔ مالک | packages/security | A17 | M4 |
+| T12 | فرمان مدیریتی از طرف مشتری یا غریبه در پیام‌رسان | pair با کد یک‌بارمصرف؛ تفکیک owner و customer؛ دکمهٔ تأیید با TTL | connectors/telegram، orchestration/telegram | A25 + m4-telegram M4.3 (mock) | pair، رد ناشناس/TTL، stop با زمینهٔ برند، callback approve به decideApproval در M4.3 mock |
+| T13 | webhook جعلی یا تکراری | امضای رسمی provider؛ raw-body؛ dedupe با update_id | telegram_seen_updates | m4-telegram (dedupe) | polling dedupe در M4.2؛ webhook امضاشده M8 |
+| T14 | SSRF از طریق URL سایت یا رسانه | فقط https؛ منع credential، loopback/private/link-local؛ `fetch` بدون دنبال‌کردن redirect؛ دامنهٔ `.invalid` فقط آزمون | packages/security `outbound-url.ts` | آزمون واحد outbound-url + cms.contract | پیاده برای URL سایت در M4.1 (بدون DNS lookup زنده؛ A17 کامل در M4.5) |
 | T15 | فایل مخرب در upload | محدودیت اندازه؛ MIME واقعی؛ quarantine و scan؛ پاک‌سازی HTML | apps/api، media | A17 | M3 |
 | T16 | سوءاستفاده از MCP (shell، SQL، دریافت راز) | فقط ابزارهای مشخص استودیو؛ همان سیاست و audit؛ بدون get_secret | apps/mcp-server | A26 | M6 |
 | T17 | failover به provider دوم وقتی نتیجه نامعلوم است | یک active route برای هر حساب؛ unknown مانع failover | connectors | A24 | M5 |

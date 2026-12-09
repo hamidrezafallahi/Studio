@@ -714,6 +714,35 @@ export const WorkerTickResult = z
   .meta({ id: 'WorkerTickResult' });
 export type WorkerTickResult = z.infer<typeof WorkerTickResult>;
 
+export const TelegramOwnerStatus = z
+  .strictObject({
+    status: z.enum(['needs_token', 'needs_pair', 'paired', 'error']),
+    has_token: z.boolean(),
+    paired: z.boolean(),
+    telegram_user_id: z.string().nullable(),
+    selected_brand_id: Uuid.nullable(),
+    selected_brand_name: z.string().nullable(),
+    last_error_code: z.string().nullable(),
+    paired_at: UtcTimestamp.nullable(),
+  })
+  .meta({ id: 'TelegramOwnerStatus' });
+export type TelegramOwnerStatus = z.infer<typeof TelegramOwnerStatus>;
+
+export const SaveTelegramTokenBody = z
+  .strictObject({ token: z.string().min(20).max(200) })
+  .meta({ id: 'SaveTelegramTokenBody' });
+export type SaveTelegramTokenBody = z.infer<typeof SaveTelegramTokenBody>;
+
+export const TelegramPairCode = z
+  .strictObject({ code: z.string().min(8).max(8), expires_at: UtcTimestamp })
+  .meta({ id: 'TelegramPairCode' });
+export type TelegramPairCode = z.infer<typeof TelegramPairCode>;
+
+export const TelegramPollResult = z
+  .strictObject({ processed: z.int().nonnegative(), skipped: z.int().nonnegative() })
+  .meta({ id: 'TelegramPollResult' });
+export type TelegramPollResult = z.infer<typeof TelegramPollResult>;
+
 /* ─────────────────────────────── جدول مسیرها ─────────────────────────────── */
 
 const list = <T extends z.ZodType>(item: T) => z.strictObject({ items: z.array(item) });
@@ -1316,6 +1345,55 @@ export const routes = {
     params: WorkspaceParams,
     response: WorkerTickResult,
     errors: ['UNAUTHENTICATED', 'FORBIDDEN', 'CSRF_FAILED'],
+  }),
+  telegramStatus: route({
+    id: 'telegramStatus',
+    method: 'GET',
+    path: '/v1/workspaces/{workspace_id}/telegram',
+    tag: 'telegram',
+    summary_fa: 'وضعیت جفت‌سازی ربات تلگرام مالک (بدون توکن)',
+    scope: 'workspace',
+    min_role: 'owner',
+    params: WorkspaceParams,
+    response: TelegramOwnerStatus,
+    errors: ['UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND'],
+  }),
+  saveTelegramToken: route({
+    id: 'saveTelegramToken',
+    method: 'POST',
+    path: '/v1/workspaces/{workspace_id}/telegram/token',
+    tag: 'telegram',
+    summary_fa: 'ذخیرهٔ توکن ربات از فرم امن و آزمون getMe',
+    scope: 'workspace',
+    min_role: 'owner',
+    params: WorkspaceParams,
+    body: SaveTelegramTokenBody,
+    response: TelegramOwnerStatus,
+    errors: [...WRITE_ERRORS, 'AUTH_EXPIRED', 'PROVIDER_UNAVAILABLE'],
+  }),
+  createTelegramPairCode: route({
+    id: 'createTelegramPairCode',
+    method: 'POST',
+    path: '/v1/workspaces/{workspace_id}/telegram/pair-codes',
+    tag: 'telegram',
+    summary_fa: 'کد یک‌بارمصرف کوتاه‌عمر برای جفت‌سازی در گفتگوی خصوصی ربات',
+    scope: 'workspace',
+    min_role: 'owner',
+    params: WorkspaceParams,
+    response: TelegramPairCode,
+    errors: [...WRITE_ERRORS],
+  }),
+  pollTelegram: route({
+    id: 'pollTelegram',
+    method: 'POST',
+    path: '/v1/workspaces/{workspace_id}/telegram/poll',
+    tag: 'telegram',
+    summary_fa: 'یک دور polling ربات (پروفایل local؛ در worker هم اجرا می‌شود)',
+    scope: 'workspace',
+    min_role: 'owner',
+    params: WorkspaceParams,
+    response: TelegramPollResult,
+    errors: [...WRITE_ERRORS, 'PROVIDER_UNAVAILABLE', 'AUTH_EXPIRED'],
   }),
 } as const;
 

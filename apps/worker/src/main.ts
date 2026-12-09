@@ -32,8 +32,12 @@ async function loop(): Promise<void> {
   while (!stopping) {
     try {
       const result = await studio.execution.tick({ worker: workerId });
-      if (result.claimed > 0 || result.dispatched > 0) {
-        logger.info({ dispatched: result.dispatched, claimed: result.claimed, outcomes: result.outcomes }, 'worker tick');
+      const telegram = await studio.telegram.pollAll();
+      if (result.claimed > 0 || result.dispatched > 0 || telegram.processed > 0) {
+        logger.info(
+          { dispatched: result.dispatched, claimed: result.claimed, outcomes: result.outcomes, telegram },
+          'worker tick',
+        );
       }
     } catch (error) {
       logger.error({ err: error }, 'worker tick failed');
