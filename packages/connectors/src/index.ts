@@ -50,10 +50,28 @@ export class ConnectorRegistry {
 
 type AnyCapability = Pick<Capability, 'action' | 'status' | 'reason_code' | 'expires_at'>;
 
-/** فقط قابلیت verified و منقضی‌نشده قابل اجراست؛ بقیه به مسیر دستی می‌روند. */
+/**
+ * مسیر اول زندهٔ انتشار زرنیو: حساب نگاشته شده ولی آزمون زنده هنوز ثبت نشده.
+ * status برابر verified نیست؛ نگهبان همین reason را می‌پذیرد تا اولین Intent تأییدشده اجرا شود.
+ */
+export const FIRST_LIVE_REASON = 'FIRST_LIVE_AUTHORIZED';
+
+/** قابلیت verified، یا مسیر کنترل‌شدهٔ first-live، اگر منقضی نشده باشد. */
 export function isUsable(capability: AnyCapability | undefined, now: Date = new Date()): boolean {
-  if (!capability || capability.status !== 'verified') return false;
-  return capability.expires_at === null || new Date(capability.expires_at) > now;
+  if (!capability) return false;
+  if (capability.expires_at !== null && new Date(capability.expires_at) <= now) return false;
+  if (capability.status === 'verified') return true;
+  return capability.status === 'needs_access' && capability.reason_code === FIRST_LIVE_REASON;
+}
+
+function capabilityBlock(
+  capability: AnyCapability | undefined,
+  now: Date,
+): 'missing' | 'unsupported' | 'expired' | 'unverified' {
+  if (!capability) return 'missing';
+  if (capability.status === 'unsupported' || capability.status === 'manual_only') return 'unsupported';
+  if (capability.expires_at !== null && new Date(capability.expires_at) <= now) return 'expired';
+  return 'unverified';
 }
 
 export function requireCapability(
@@ -63,11 +81,29 @@ export function requireCapability(
 ): void {
   const capability = capabilities.find((item) => item.action === action);
   if (isUsable(capability, now)) return;
+  const block = capabilityBlock(capability, now);
+  const status = capability?.status ?? 'missing';
+  const reason = capability?.reason_code ?? 'NOT_DISCOVERED';
+  const message_fa =
+    block === 'missing'
+      ? `قابلیت «${action}» برای این اتصال کشف نشده است.`
+      : block === 'unsupported'
+        ? `قابلیت «${action}» پشتیبانی نمی‌شود (${reason}).`
+        : block === 'expired'
+          ? `قابلیت «${action}» منقضی شده است (${reason}).`
+          : `قابلیت «${action}» پیاده‌سازی شده ولی روی این اتصال verified نیست (وضعیت ${status}، ${reason}).`;
   throw new StudioError('UNSUPPORTED_CAPABILITY', {
-    message_fa: capability
-      ? `قابلیت «${action}» برای این اتصال در وضعیت ${capability.status} است (${capability.reason_code}).`
-      : `قابلیت «${action}» برای این اتصال کشف نشده است.`,
-    action_required: 'اتصال را آزمون کنید یا از خروجی دستی استفاده کنید.',
+    message_fa,
+    action_required:
+      block === 'unsupported'
+        ? 'از خروجی دستی استفاده کنید.'
+        : 'اتصال را آزمون کنید؛ نگاشت حساب قابلیت انتشار را verified نمی‌کند.',
+    details: [
+      { path: 'action', message: action },
+      { path: 'capability', message: block },
+      { path: 'status', message: status },
+      { path: 'reason_code', message: reason },
+    ],
   });
 }
 
@@ -129,7 +165,7 @@ export const PROVIDER_META: Readonly<Record<string, ProviderMeta>> = {
   wordpress: { title_fa: 'وردپرس', auth_kind: 'application_password', docs_url: 'https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/' },
   cms: { title_fa: 'سایت اختصاصی (API مقاله)', auth_kind: 'api_key', docs_url: null },
   canva: { title_fa: 'Canva (اختیاری)', auth_kind: 'oauth2', docs_url: 'https://www.canva.dev/docs/apps/rest-apis/reference/autofills/' },
-  zernio: { title_fa: 'Zernio (مسیر اختیاری)', auth_kind: 'api_key', docs_url: 'https://zernio.com/' },
+  zernio: { title_fa: 'Zernio (مسیر انتشار منتخب)', auth_kind: 'api_key', docs_url: 'https://docs.zernio.com/' },
   postiz: { title_fa: 'Postiz (مسیر اختیاری)', auth_kind: 'api_key', docs_url: 'https://docs.postiz.com/general/introduction' },
   tapsell: { title_fa: 'تپسل', auth_kind: 'manual', docs_url: 'https://tapsell.com/' },
   yektanet: { title_fa: 'یکتانت', auth_kind: 'manual', docs_url: 'https://www.yektanet.com/' },

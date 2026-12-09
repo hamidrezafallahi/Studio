@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectionView, ProviderCatalogEntry } from '@studio/contracts';
+import type { ConnectionView, DiscoveredAccount, ProviderCatalogEntry } from '@studio/contracts';
 import { useState, type FormEvent } from 'react';
 import {
   Badge,
@@ -20,6 +20,11 @@ import { useBrand } from '@/lib/brand.ts';
 import { formatDateTime } from '@/lib/format.ts';
 import { useMutation, useQuery } from '@/lib/hooks.ts';
 
+const PLATFORM_FA: Record<string, string> = {
+  instagram: 'اینستاگرام',
+  linkedin: 'لینکدین',
+};
+
 const AUTH_FA: Record<string, string> = {
   none: 'بدون ورود',
   oauth2: 'ورود با حساب (OAuth)',
@@ -38,6 +43,111 @@ const SCENARIOS = [
   ['unknown_outcome', 'نتیجهٔ نامعلوم'],
   ['provider_down', 'سرویس در دسترس نیست'],
 ] as const;
+
+function ZernioAccountPicker({
+  connection,
+  onChanged,
+}: {
+  connection: ConnectionView;
+  onChanged: () => void;
+}) {
+  const { params } = useBrand();
+  const path = { ...params, connection_id: connection.id };
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string | null>(connection.external_account_id);
+  const accounts = useQuery(open ? `zernio-accounts:${connection.id}` : null, () =>
+    api('listConnectionAccounts', { params: path }),
+  );
+  const map = useMutation(async () => {
+    if (!selected) return;
+    await api('mapConnectionAccount', { params: path, body: { account_id: selected } });
+    onChanged();
+    setOpen(false);
+  });
+
+  return (
+    <>
+      <Banner tone="info">
+        کشف حساب انتشار را «آزموده روی حساب» نمی‌کند. باید حساب اینستاگرام را خودتان انتخاب و ذخیره کنید؛ اولین
+        حساب فهرست خودکار انتخاب نمی‌شود.
+      </Banner>
+      <Button
+        small
+        onClick={() => {
+          map.reset();
+          setSelected(connection.external_account_id);
+          setOpen(true);
+        }}
+      >
+        {connection.external_account_id ? 'تغییر حساب نگاشته‌شده' : 'انتخاب حساب اینستاگرام'}
+      </Button>
+      <Dialog
+        open={open}
+        title="انتخاب حساب زرنیو"
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <Button onClick={() => setOpen(false)}>انصراف</Button>
+            <Button
+              variant="primary"
+              pending={map.pending}
+              disabledReason={selected ? undefined : 'ابتدا یک حساب را از فهرست انتخاب کنید.'}
+              onClick={() => void map.run()}
+            >
+              ذخیرهٔ نگاشت
+            </Button>
+          </>
+        }
+      >
+        <div className="stack">
+          <p className="small muted">
+            اینستاگرام اولویت انتشار است. حساب لینکدین هم دیده می‌شود ولی در این برش منتشر نمی‌شود. اتصال تازه‌ای در
+            اینستاگرام ساخته نمی‌شود.
+          </p>
+          <QueryView query={accounts}>
+            {(data) =>
+              data.items.length === 0 ? (
+                <EmptyState title="حسابی روی این کلید نیست">
+                  کلید معتبر است ولی فهرستی خالی برگشته؛ این با پاسخ ناقص فرق دارد.
+                </EmptyState>
+              ) : (
+                <ul className="stack">
+                  {data.items.map((account: DiscoveredAccount) => {
+                    const checked = selected === account.id;
+                    const label = account.username ?? account.display_name ?? account.id;
+                    return (
+                      <li key={account.id}>
+                        <label className="row" style={{ cursor: 'pointer', alignItems: 'flex-start', gap: 8 }}>
+                          <input
+                            type="radio"
+                            name={`zernio-account-${connection.id}`}
+                            checked={checked}
+                            onChange={() => setSelected(account.id)}
+                          />
+                          <span className="stack stack--tight">
+                            <strong>
+                              {PLATFORM_FA[account.platform] ?? account.platform} — {label}
+                            </strong>
+                            <span className="small muted">
+                              پروفایل: {account.profile_name ?? account.profile_id} —{' '}
+                              {account.is_active ? 'فعال' : 'غیرفعال'}
+                              {account.needs_reconnection ? ' — نیاز به اتصال دوباره در زرنیو' : ''}
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            }
+          </QueryView>
+          <ErrorNote error={map.error} />
+        </div>
+      </Dialog>
+    </>
+  );
+}
 
 function ConnectionCard({
   connection,
@@ -86,6 +196,24 @@ function ConnectionCard({
         <dd>{AUTH_FA[connection.auth_kind] ?? connection.auth_kind}</dd>
         <dt>راز ذخیره‌شده</dt>
         <dd>{connection.has_secret ? 'دارد (رمزگذاری‌شده؛ مقدار آن نمایش داده نمی‌شود)' : 'ندارد'}</dd>
+        {connection.external_account_id ? (
+          <>
+            <dt>حساب نگاشته‌شده</dt>
+            <dd className="ltr">{connection.external_account_id}</dd>
+          </>
+        ) : null}
+        {connection.mapped_profile_id ? (
+          <>
+            <dt>پروفایل زرنیو</dt>
+            <dd className="ltr">{connection.mapped_profile_id}</dd>
+          </>
+        ) : null}
+        {connection.health?.account_label ? (
+          <>
+            <dt>برچسب آزمون</dt>
+            <dd>{connection.health.account_label}</dd>
+          </>
+        ) : null}
         <dt>آخرین آزمون</dt>
         <dd>
           {connection.health
@@ -118,6 +246,9 @@ function ConnectionCard({
             </table>
           </div>
           <ErrorNote error={test.error ?? revoke.error} />
+          {connection.provider === 'zernio' ? (
+            <ZernioAccountPicker connection={connection} onChanged={onChanged} />
+          ) : null}
           <div className="row">
             <Button small pending={test.pending} onClick={() => void test.run()}>
               آزمون دوباره
@@ -233,9 +364,11 @@ export default function ConnectionsPage() {
     draft_path: '',
     publish_path: '',
     status_path: '',
+    credential_source: 'env',
   };
   const [form, setForm] = useState(emptyForm);
   const addingCms = adding?.manifest.provider_id === 'cms';
+  const addingZernio = adding?.manifest.provider_id === 'zernio';
 
   const create = useMutation(async () => {
     if (!adding) return;
@@ -252,6 +385,9 @@ export default function ConnectionsPage() {
         const trimmed = value.trim();
         if (trimmed) config[key] = trimmed;
       }
+    } else if (addingZernio) {
+      config.credential_source = form.credential_source;
+      if (form.credential_source === 'env') config.env_key = 'ZERNIO_API_KEY';
     }
     else if (adding.manifest.is_sample) {
       config.scenario = form.scenario;
@@ -263,7 +399,7 @@ export default function ConnectionsPage() {
         provider: adding.manifest.provider_id,
         ...(form.label.trim() ? { label: form.label.trim() } : {}),
         ...(Object.keys(config).length > 0 ? { config } : {}),
-        ...(form.secret ? { secret: form.secret } : {}),
+        ...(form.secret && !(addingZernio && form.credential_source === 'env') ? { secret: form.secret } : {}),
       },
     });
     // راز پس از ارسال از حافظهٔ صفحه پاک می‌شود و دیگر قابل دیدن نیست.
@@ -443,9 +579,36 @@ export default function ConnectionsPage() {
               </Field>
             </>
           ) : null}
+          {addingZernio ? (
+            <Field
+              label="منبع کلید API"
+              hint="کلید محیطی فقط برای همین اتصال پس از انتخاب صریح خوانده می‌شود و به معنی مجوز همهٔ برندها نیست. مقدار کلید هرگز در صفحه نمایش داده نمی‌شود."
+            >
+              {(props) => (
+                <select
+                  {...props}
+                  className="select"
+                  value={form.credential_source}
+                  onChange={(event) =>
+                    setForm((previous) => ({ ...previous, credential_source: event.target.value }))
+                  }
+                >
+                  <option value="env">کلید STUDIO_HOME با نام ZERNIO_API_KEY</option>
+                  <option value="vault">ورود کلید در همین فرم (انبار امن)</option>
+                </select>
+              )}
+            </Field>
+          ) : null}
+          {addingZernio && form.credential_source === 'env' ? (
+            <Banner tone="info">
+              پس از افزودن، از کارت همین اتصال حساب اینستاگرام را صریحاً انتخاب کنید. اولین حساب خودکار انتخاب نمی‌شود و
+              انتشار هنوز فعال نیست.
+            </Banner>
+          ) : null}
+          {!(addingZernio && form.credential_source === 'env') ? (
           <Field
-            label={addingCms ? 'کلید API سایت' : 'راز اتصال'}
-            optional={!addingCms}
+            label={addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
+            optional={!addingCms && !(addingZernio && form.credential_source === 'vault')}
             hint="فقط از همین فرم گرفته می‌شود، بلافاصله رمزگذاری می‌شود و پس از ذخیره دیگر نمایش داده نمی‌شود. راز را در گفتگو یا فایل‌های پروژه ننویسید."
           >
             {(props) => (
@@ -453,6 +616,7 @@ export default function ConnectionsPage() {
                 onChange={(event) => setForm((previous) => ({ ...previous, secret: event.target.value }))} />
             )}
           </Field>
+          ) : null}
           <ErrorNote error={create.error} />
         </form>
       </Dialog>

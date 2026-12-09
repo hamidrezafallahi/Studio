@@ -32,6 +32,9 @@
       "name": "connections"
     },
     {
+      "name": "execution"
+    },
+    {
       "name": "plans"
     },
     {
@@ -51,9 +54,6 @@
     },
     {
       "name": "audit"
-    },
-    {
-      "name": "execution"
     },
     {
       "name": "billing"
@@ -2010,6 +2010,635 @@
             "sessionCookie": []
           }
         ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/accounts": {
+      "get": {
+        "operationId": "listConnectionAccounts",
+        "tags": [
+          "connections"
+        ],
+        "summary": "کشف خواندنی حساب‌های متصل زرنیو؛ بدون انتخاب خودکار",
+        "x-scope": "brand",
+        "x-min-role": "viewer",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DiscoveredAccount"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AUTH_EXPIRED: دسترسی این اتصال منقضی شده است؛ اتصال را دوباره برقرار کنید. | UNKNOWN_OUTCOME: نتیجهٔ عملیات نامعلوم است و به بررسی نیاز دارد؛ ارسال دوباره انجام نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE: سرویس بیرونی در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/account": {
+      "post": {
+        "operationId": "mapConnectionAccount",
+        "tags": [
+          "connections"
+        ],
+        "summary": "نگاشت صریح حساب کشف‌شده به این برند؛ انتشار را verified نمی‌کند",
+        "x-scope": "brand",
+        "x-min-role": "owner",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: این درخواست با وضعیت فعلی سازگار نیست. | AUTH_EXPIRED: دسترسی این اتصال منقضی شده است؛ اتصال را دوباره برقرار کنید. | UNKNOWN_OUTCOME: نتیجهٔ عملیات نامعلوم است و به بررسی نیاز دارد؛ ارسال دوباره انجام نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MapConnectionAccountBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/media": {
+      "post": {
+        "operationId": "prepareZernioMedia",
+        "tags": [
+          "connections"
+        ],
+        "summary": "آپلود موقت رسانه به زرنیو بدون انتشار پست؛ confirm_upload اجباری است",
+        "x-scope": "brand",
+        "x-min-role": "owner",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareZernioMediaResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: این درخواست با وضعیت فعلی سازگار نیست. | AUTH_EXPIRED: دسترسی این اتصال منقضی شده است؛ اتصال را دوباره برقرار کنید. | UNKNOWN_OUTCOME: نتیجهٔ عملیات نامعلوم است و به بررسی نیاز دارد؛ ارسال دوباره انجام نشد. | STALE_REVISION: این مورد در این فاصله تغییر کرده است؛ نسخهٔ تازه را ببینید و دوباره تلاش کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست. | INVALID_MEDIA: فایل رسانه با مشخصات مقصد سازگار نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED: تعداد درخواست‌ها از حد مجاز گذشته است؛ کمی بعد دوباره تلاش کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE: سرویس بیرونی در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareZernioMediaBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/content/{content_id}/zernio-publish-preview": {
+      "post": {
+        "operationId": "previewZernioPublish",
+        "tags": [
+          "execution"
+        ],
+        "summary": "خشک‌اجرای انتشار اینستاگرام از زرنیو؛ پست ساخته نمی‌شود",
+        "x-scope": "brand",
+        "x-min-role": "owner",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewZernioPublishResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید. | POLICY_DENIED: سیاست اختیار مالک این اقدام را مجاز نمی‌داند.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT: این درخواست با وضعیت فعلی سازگار نیست. | AUTH_EXPIRED: دسترسی این اتصال منقضی شده است؛ اتصال را دوباره برقرار کنید. | INVALID_TRANSITION: این تغییر وضعیت مجاز نیست. | UNKNOWN_OUTCOME: نتیجهٔ عملیات نامعلوم است و به بررسی نیاز دارد؛ ارسال دوباره انجام نشد. | STALE_REVISION: این مورد در این فاصله تغییر کرده است؛ نسخهٔ تازه را ببینید و دوباره تلاش کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست. | INVALID_MEDIA: فایل رسانه با مشخصات مقصد سازگار نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PROVIDER_UNAVAILABLE: سرویس بیرونی در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewZernioPublishBody"
+              }
+            }
+          }
+        }
       }
     },
     "/v1/workspaces/{workspace_id}/brands/{brand_id}/plans": {
@@ -7735,6 +8364,12 @@
               "null"
             ]
           },
+          "mapped_profile_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "has_secret": {
             "type": "boolean"
           },
@@ -7775,6 +8410,7 @@
           "is_sample",
           "auth_kind",
           "external_account_id",
+          "mapped_profile_id",
           "has_secret",
           "health",
           "capabilities",
@@ -8508,6 +9144,76 @@
         "required": [
           "expected_version",
           "decision"
+        ],
+        "additionalProperties": false
+      },
+      "DiscoveredAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "profile_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "needs_reconnection": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "platform",
+          "profile_id",
+          "profile_name",
+          "username",
+          "display_name",
+          "is_active",
+          "needs_reconnection"
         ],
         "additionalProperties": false
       },
@@ -9531,6 +10237,20 @@
         ],
         "additionalProperties": false
       },
+      "MapConnectionAccountBody": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "additionalProperties": false
+      },
       "MetricRow": {
         "type": "object",
         "properties": {
@@ -9828,6 +10548,420 @@
           "authority",
           "updated_at",
           "updated_by"
+        ],
+        "additionalProperties": false
+      },
+      "PreparedMediaItem": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "checksum": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "provider_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "public_url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video",
+              "gif"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "media",
+              "cover"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "asset_id",
+          "checksum",
+          "provider_key",
+          "public_url",
+          "media_type",
+          "role",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "description": "رسانهٔ موقت آپلودشده؛ عمر معمولاً هفت روز است"
+      },
+      "PrepareZernioMediaBody": {
+        "type": "object",
+        "properties": {
+          "asset_ids": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "confirm_upload": {
+            "type": "boolean"
+          },
+          "scheduled_at_utc": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "asset_ids",
+          "confirm_upload"
+        ],
+        "additionalProperties": false
+      },
+      "PrepareZernioMediaResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "charge_risk": {
+            "type": "boolean",
+            "const": false
+          },
+          "account_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mapped_account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreparedMediaItem"
+            }
+          },
+          "provider_media_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "AUTH_EXPIRED",
+                  "RATE_LIMITED",
+                  "QUOTA_EXHAUSTED",
+                  "PAYMENT_REQUIRED",
+                  "INVALID_MEDIA",
+                  "POLICY_DENIED",
+                  "PROVIDER_UNAVAILABLE",
+                  "UNKNOWN_OUTCOME",
+                  "STALE_REVISION",
+                  "UNSUPPORTED_CAPABILITY",
+                  "SCHEDULE_EXPIRED",
+                  "VALIDATION_FAILED",
+                  "UNAUTHENTICATED",
+                  "FORBIDDEN",
+                  "CSRF_FAILED",
+                  "NOT_FOUND",
+                  "CONFLICT",
+                  "IDEMPOTENCY_KEY_REUSED",
+                  "INVALID_TRANSITION",
+                  "CROSS_BRAND_REFERENCE",
+                  "SETUP_ALREADY_COMPLETED",
+                  "BRAND_NOT_READY",
+                  "NOT_IMPLEMENTED",
+                  "INTERNAL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "dry_run",
+          "charge_risk",
+          "account_label",
+          "mapped_account_id",
+          "items",
+          "provider_media_ids",
+          "error_code"
+        ],
+        "additionalProperties": false
+      },
+      "PreviewZernioPublishBody": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "confirm_publish": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "connection_id",
+          "confirm_publish"
+        ],
+        "additionalProperties": false
+      },
+      "PreviewZernioPublishResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "const": true
+          },
+          "posts_called": {
+            "type": "boolean",
+            "const": false
+          },
+          "charge_risk": {
+            "type": "boolean",
+            "const": false
+          },
+          "mapped_account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "account_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "post",
+              "carousel",
+              "story",
+              "reel",
+              "trial_reel",
+              "text_post",
+              "document",
+              "article",
+              "message",
+              "ad_creative"
+            ]
+          },
+          "caption": {
+            "type": "string"
+          },
+          "media_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "media_order": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "media",
+                    "cover"
+                  ]
+                },
+                "media_type": {
+                  "type": "string",
+                  "enum": [
+                    "image",
+                    "video",
+                    "gif"
+                  ]
+                }
+              },
+              "required": [
+                "asset_id",
+                "role",
+                "media_type"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "content_revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "payload_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "present": {
+                "type": "boolean"
+              },
+              "valid": {
+                "type": "boolean"
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "present",
+              "valid",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "budget_policy": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "deny",
+                  "needs_approval",
+                  "needs_funds"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "reason_fa": {
+                "type": "string"
+              },
+              "spend_mode": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "decision",
+              "reason",
+              "reason_fa",
+              "spend_mode"
+            ],
+            "additionalProperties": false
+          },
+          "sanitized_payload": {},
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "AUTH_EXPIRED",
+                  "RATE_LIMITED",
+                  "QUOTA_EXHAUSTED",
+                  "PAYMENT_REQUIRED",
+                  "INVALID_MEDIA",
+                  "POLICY_DENIED",
+                  "PROVIDER_UNAVAILABLE",
+                  "UNKNOWN_OUTCOME",
+                  "STALE_REVISION",
+                  "UNSUPPORTED_CAPABILITY",
+                  "SCHEDULE_EXPIRED",
+                  "VALIDATION_FAILED",
+                  "UNAUTHENTICATED",
+                  "FORBIDDEN",
+                  "CSRF_FAILED",
+                  "NOT_FOUND",
+                  "CONFLICT",
+                  "IDEMPOTENCY_KEY_REUSED",
+                  "INVALID_TRANSITION",
+                  "CROSS_BRAND_REFERENCE",
+                  "SETUP_ALREADY_COMPLETED",
+                  "BRAND_NOT_READY",
+                  "NOT_IMPLEMENTED",
+                  "INTERNAL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "dry_run",
+          "posts_called",
+          "charge_risk",
+          "mapped_account_id",
+          "account_label",
+          "content_type",
+          "caption",
+          "media_count",
+          "media_order",
+          "content_revision",
+          "payload_hash",
+          "approval",
+          "budget_policy",
+          "sanitized_payload",
+          "error_code"
         ],
         "additionalProperties": false
       },

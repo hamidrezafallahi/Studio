@@ -43,6 +43,7 @@ import {
   CapabilityRegisterEntry,
   ConnectionHealth,
   ConnectorManifest,
+  PreparedMediaItem,
 } from './connector.ts';
 import { AuthorityPolicy } from './policy.ts';
 import { ErrorCode } from './errors.ts';
@@ -176,6 +177,8 @@ export const ConnectionView = z
     is_sample: z.boolean(),
     auth_kind: AuthKind,
     external_account_id: z.string().nullable(),
+    /** شناسهٔ پروفایل زرنیو پس از نگاشت صریح؛ برای اتصال‌های دیگر null. */
+    mapped_profile_id: z.string().nullable(),
     /** فقط وجود راز اعلام می‌شود؛ مقدار آن پس از ذخیره هرگز بازنمایی نمی‌شود. */
     has_secret: z.boolean(),
     health: ConnectionHealth.nullable(),
@@ -197,6 +200,99 @@ export const CreateConnectionBody = z
   })
   .meta({ id: 'CreateConnectionBody' });
 export type CreateConnectionBody = z.infer<typeof CreateConnectionBody>;
+
+export const DiscoveredAccount = z
+  .strictObject({
+    id: z.string().min(1).max(128),
+    platform: z.string().min(1).max(64),
+    profile_id: z.string().min(1).max(128),
+    profile_name: z.string().max(200).nullable(),
+    username: z.string().max(200).nullable(),
+    display_name: z.string().max(200).nullable(),
+    is_active: z.boolean(),
+    needs_reconnection: z.boolean(),
+  })
+  .meta({ id: 'DiscoveredAccount' });
+export type DiscoveredAccount = z.infer<typeof DiscoveredAccount>;
+
+export const MapConnectionAccountBody = z
+  .strictObject({
+    account_id: z.string().min(1).max(128),
+  })
+  .meta({ id: 'MapConnectionAccountBody' });
+export type MapConnectionAccountBody = z.infer<typeof MapConnectionAccountBody>;
+
+/** آپلود موقت به زرنیو؛ بدون confirm_upload دارایی‌ها سنجیده می‌شوند ولی PUT نمی‌شود. */
+export const PrepareZernioMediaBody = z
+  .strictObject({
+    asset_ids: z.array(Uuid).min(1).max(20),
+    confirm_upload: z.boolean(),
+    scheduled_at_utc: UtcTimestamp.optional(),
+  })
+  .meta({ id: 'PrepareZernioMediaBody' });
+export type PrepareZernioMediaBody = z.infer<typeof PrepareZernioMediaBody>;
+
+export const PrepareZernioMediaResult = z
+  .strictObject({
+    ok: z.boolean(),
+    dry_run: z.boolean(),
+    /** آپلود به حساب موجود است؛ اتصال حساب سوم ساخته نمی‌شود. */
+    charge_risk: z.literal(false),
+    account_label: z.string().max(200).nullable(),
+    mapped_account_id: z.string().min(1).max(128),
+    items: z.array(PreparedMediaItem),
+    provider_media_ids: z.array(z.string().min(1).max(256)),
+    error_code: ErrorCode.nullable(),
+  })
+  .meta({ id: 'PrepareZernioMediaResult' });
+export type PrepareZernioMediaResult = z.infer<typeof PrepareZernioMediaResult>;
+
+/** خشک‌اجرای انتشار اینستاگرام از زرنیو؛ confirm_publish باید false باشد و POST /v1/posts زده نمی‌شود. */
+export const PreviewZernioPublishBody = z
+  .strictObject({
+    connection_id: Uuid,
+    confirm_publish: z.literal(false),
+  })
+  .meta({ id: 'PreviewZernioPublishBody' });
+export type PreviewZernioPublishBody = z.infer<typeof PreviewZernioPublishBody>;
+
+export const PreviewZernioPublishResult = z
+  .strictObject({
+    ok: z.boolean(),
+    dry_run: z.literal(true),
+    posts_called: z.literal(false),
+    charge_risk: z.literal(false),
+    mapped_account_id: z.string().min(1).max(128),
+    account_label: z.string().max(200).nullable(),
+    content_type: ContentFormat,
+    caption: z.string(),
+    media_count: z.int().nonnegative(),
+    media_order: z.array(
+      z.strictObject({
+        asset_id: Uuid,
+        role: z.enum(['media', 'cover']),
+        media_type: z.enum(['image', 'video', 'gif']),
+      }),
+    ),
+    content_revision: z.int().positive(),
+    payload_hash: Sha256,
+    approval: z.strictObject({
+      required: z.boolean(),
+      present: z.boolean(),
+      valid: z.boolean(),
+      state: z.string().max(64).nullable(),
+    }),
+    budget_policy: z.strictObject({
+      decision: z.enum(['allow', 'deny', 'needs_approval', 'needs_funds']),
+      reason: z.string(),
+      reason_fa: z.string(),
+      spend_mode: z.string(),
+    }),
+    sanitized_payload: z.unknown(),
+    error_code: ErrorCode.nullable(),
+  })
+  .meta({ id: 'PreviewZernioPublishResult' });
+export type PreviewZernioPublishResult = z.infer<typeof PreviewZernioPublishResult>;
 
 export const ProviderCatalogEntry = z
   .strictObject({
@@ -1027,6 +1123,78 @@ export const routes = {
     params: BrandParams.extend({ connection_id: Uuid }),
     response: ConnectionView,
     errors: [...WRITE_ERRORS],
+  }),
+  listConnectionAccounts: route({
+    id: 'listConnectionAccounts',
+    method: 'GET',
+    path: `${BRAND}/connections/{connection_id}/accounts`,
+    tag: 'connections',
+    summary_fa: 'کشف خواندنی حساب‌های متصل زرنیو؛ بدون انتخاب خودکار',
+    scope: 'brand',
+    min_role: 'viewer',
+    params: BrandParams.extend({ connection_id: Uuid }),
+    response: list(DiscoveredAccount),
+    errors: [...BRAND_ERRORS, 'UNSUPPORTED_CAPABILITY', 'AUTH_EXPIRED', 'PROVIDER_UNAVAILABLE', 'UNKNOWN_OUTCOME'],
+  }),
+  mapConnectionAccount: route({
+    id: 'mapConnectionAccount',
+    method: 'POST',
+    path: `${BRAND}/connections/{connection_id}/account`,
+    tag: 'connections',
+    summary_fa: 'نگاشت صریح حساب کشف‌شده به این برند؛ انتشار را verified نمی‌کند',
+    scope: 'brand',
+    min_role: 'owner',
+    params: BrandParams.extend({ connection_id: Uuid }),
+    body: MapConnectionAccountBody,
+    response: ConnectionView,
+    errors: [...WRITE_ERRORS, 'UNSUPPORTED_CAPABILITY', 'CONFLICT', 'AUTH_EXPIRED', 'UNKNOWN_OUTCOME'],
+  }),
+  prepareZernioMedia: route({
+    id: 'prepareZernioMedia',
+    method: 'POST',
+    path: `${BRAND}/connections/{connection_id}/media`,
+    tag: 'connections',
+    summary_fa: 'آپلود موقت رسانه به زرنیو بدون انتشار پست؛ confirm_upload اجباری است',
+    scope: 'brand',
+    min_role: 'owner',
+    params: BrandParams.extend({ connection_id: Uuid }),
+    body: PrepareZernioMediaBody,
+    response: PrepareZernioMediaResult,
+    errors: [
+      ...WRITE_ERRORS,
+      'UNSUPPORTED_CAPABILITY',
+      'CONFLICT',
+      'AUTH_EXPIRED',
+      'INVALID_MEDIA',
+      'RATE_LIMITED',
+      'PROVIDER_UNAVAILABLE',
+      'UNKNOWN_OUTCOME',
+      'STALE_REVISION',
+    ],
+  }),
+  previewZernioPublish: route({
+    id: 'previewZernioPublish',
+    method: 'POST',
+    path: `${BRAND}/content/{content_id}/zernio-publish-preview`,
+    tag: 'execution',
+    summary_fa: 'خشک‌اجرای انتشار اینستاگرام از زرنیو؛ پست ساخته نمی‌شود',
+    scope: 'brand',
+    min_role: 'owner',
+    params: BrandParams.extend({ content_id: Uuid }),
+    body: PreviewZernioPublishBody,
+    response: PreviewZernioPublishResult,
+    errors: [
+      ...WRITE_ERRORS,
+      'UNSUPPORTED_CAPABILITY',
+      'CONFLICT',
+      'AUTH_EXPIRED',
+      'INVALID_MEDIA',
+      'POLICY_DENIED',
+      'INVALID_TRANSITION',
+      'PROVIDER_UNAVAILABLE',
+      'UNKNOWN_OUTCOME',
+      'STALE_REVISION',
+    ],
   }),
   listPlans: route({
     id: 'listPlans',

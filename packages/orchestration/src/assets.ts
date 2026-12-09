@@ -2,12 +2,13 @@ import {
   CHANNEL_LABEL_FA,
   CONTENT_STATE_LABEL_FA,
   FORMAT_LABEL_FA,
+  isStudioError,
   StudioError,
   type AssetKind,
   type AssetView,
   type UploadAssetQuery,
 } from '@studio/contracts';
-import { assetRepo, contentRepo } from '@studio/data';
+import { assetRepo, contentRepo, type AssetRecord } from '@studio/data';
 import {
   MAX_BYTES,
   MAX_IMAGE_SIDE,
@@ -53,6 +54,23 @@ export interface AssetFile {
 }
 
 export function createAssetService(deps: StudioDeps, brands: BrandService) {
+  const loadStored = async (
+    call: BrandCall,
+    assetId: string,
+  ): Promise<{ record: AssetRecord; data: Buffer }> => {
+    const record = await deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, (tx) =>
+      assetRepo.getAsset(tx, assetId),
+    );
+    if (!record) throw notFound('دارایی');
+    try {
+      const data = await deps.assets.read(record.storage_key, record.view.checksum);
+      return { record, data };
+    } catch (error) {
+      deps.logger.error({ err: error, asset_id: assetId, trace_id: call.trace_id }, 'asset file unreadable');
+      throw invalid('فایل دارایی آسیب دیده یا در دسترس نیست.');
+    }
+  };
+
   return {
     async list(call: BrandCall, kind?: AssetKind): Promise<AssetView[]> {
       return deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, (tx) =>
@@ -224,18 +242,19 @@ export function createAssetService(deps: StudioDeps, brands: BrandService) {
       return { filename: `content-${contentId.slice(0, 8)}-v${current.revision}.zip`, data: buildZip(entries) };
     },
 
+    /** همان isolation داشبورد: RLS برند + checksum. برای رسانه INVALID_MEDIA. */
+    loadStored,
+
     /** فایل دارایی، فقط پس از بررسی عضویت برند (RLS) و تطبیق checksum. */
     async file(call: BrandCall, assetId: string): Promise<AssetFile> {
-      const record = await deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, (tx) =>
-        assetRepo.getAsset(tx, assetId),
-      );
-      if (!record) throw notFound('دارایی');
       try {
-        const data = await deps.assets.read(record.storage_key, record.view.checksum);
+        const { record, data } = await loadStored(call, assetId);
         return { data, mime: record.view.mime, filename: record.view.filename };
       } catch (error) {
-        deps.logger.error({ err: error, asset_id: assetId, trace_id: call.trace_id }, 'asset file unreadable');
-        throw new StudioError('INTERNAL', { message_fa: 'فایل این دارایی در دسترس نیست یا آسیب دیده است.' });
+        if (isStudioError(error) && error.code === 'INVALID_MEDIA') {
+          throw new StudioError('INTERNAL', { message_fa: 'فایل این دارایی در دسترس نیست یا آسیب دیده است.' });
+        }
+        throw error;
       }
     },
   };

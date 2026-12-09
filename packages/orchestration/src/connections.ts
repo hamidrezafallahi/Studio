@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isZernioConnector } from '@studio/connector-zernio';
 import { buildProviderCatalog, guardConnector } from '@studio/connectors';
 import {
   StudioError,
@@ -9,9 +10,10 @@ import {
   type ConnectorContext,
   type ConnectorPort,
   type CreateConnectionBody,
+  type DiscoveredAccount,
   type ProviderCatalogEntry,
 } from '@studio/contracts';
-import { connectionRepo, iso, type ConnectionRow, type Tx } from '@studio/data';
+import { assetRepo, connectionRepo, iso, isUniqueViolation, type ConnectionRow, type Tx } from '@studio/data';
 import { processScrubber } from '@studio/security';
 import { audit, notFound, type BrandCall, type StudioDeps } from './context.ts';
 
@@ -30,6 +32,10 @@ export function createConnectionService(deps: StudioDeps) {
       is_sample: row.is_sample,
       auth_kind: row.auth_kind,
       external_account_id: row.external_account_id,
+      mapped_profile_id:
+        typeof row.config['profile_id'] === 'string' && row.config['profile_id'].trim()
+          ? row.config['profile_id'].trim()
+          : null,
       // مقدار راز هرگز برنمی‌گردد؛ فقط وجودش اعلام می‌شود.
       has_secret: row.secret_ref !== null,
       health: row.health,
@@ -68,6 +74,26 @@ export function createConnectionService(deps: StudioDeps) {
         processScrubber.register(value);
         return value;
       },
+      async readMedia(ref) {
+        const record = await deps.db.tenant(
+          { workspaceId: row.workspace_id, brandId: row.brand_id },
+          (tx) => assetRepo.getAsset(tx, ref.asset_id),
+        );
+        if (!record) return null;
+        if (record.view.version !== ref.version || record.view.checksum !== ref.checksum) return null;
+        try {
+          const data = await deps.assets.read(record.storage_key, record.view.checksum);
+          return {
+            bytes: data,
+            filename: record.view.filename,
+            mime: record.view.mime,
+            kind: record.view.kind,
+            metadata: record.metadata,
+          };
+        } catch {
+          return null;
+        }
+      },
     };
   }
 
@@ -99,6 +125,23 @@ export function createConnectionService(deps: StudioDeps) {
     return { status, health, capabilities };
   }
 
+  /** کشف تازه را در پایگاه می‌نویسد تا نگهبان از وضعیت واقعی همان اتصال استفاده کند، نه ادعای ثابت manifest. */
+  async function persistProbe(call: BrandCall, row: ConnectionRow) {
+    const result = await probe(row, call.trace_id);
+    const updated = await deps.db.tenant(
+      { workspaceId: call.workspace_id, brandId: call.brand_id },
+      async (tx) => {
+        const next = await connectionRepo.updateConnectionState(tx, row.id, {
+          status: result.status,
+          health: result.health,
+        });
+        await connectionRepo.replaceCapabilities(tx, row, result.capabilities);
+        return next;
+      },
+    );
+    return { row: (updated ?? row) as ConnectionRow, result };
+  }
+
   async function loadRow(tx: Tx, connectionId: string): Promise<ConnectionRow> {
     const row = await connectionRepo.getConnection(tx, connectionId);
     if (!row) throw notFound('اتصال');
@@ -111,13 +154,8 @@ export function createConnectionService(deps: StudioDeps) {
     if (row.status === 'revoked') {
       throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
     }
-    const result = await probe(row, call.trace_id);
+    const { row: updated, result } = await persistProbe(call, row);
     return deps.db.tenant(scope, async (tx) => {
-      const updated = await connectionRepo.updateConnectionState(tx, connectionId, {
-        status: result.status,
-        health: result.health,
-      });
-      await connectionRepo.replaceCapabilities(tx, row, result.capabilities);
       await audit(tx, call, {
         action: 'connection.test',
         target_type: 'connection',
@@ -126,13 +164,24 @@ export function createConnectionService(deps: StudioDeps) {
         metadata: { status: result.status, error_code: result.health.error_code },
       });
       const capabilities = await connectionRepo.listCapabilities(tx, call.brand_id);
-      return view(updated as ConnectionRow, capabilities);
+      return view(updated, capabilities);
     });
   }
 
   return {
     connectorContext,
     guardedPort,
+
+    async refreshCapabilities(call: BrandCall, connectionId: string): Promise<ConnectionRow> {
+      const row = await deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, (tx) =>
+        loadRow(tx, connectionId),
+      );
+      if (row.status === 'revoked') {
+        throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
+      }
+      const { row: updated } = await persistProbe(call, row);
+      return updated;
+    },
 
     catalog(): ProviderCatalogEntry[] {
       return buildProviderCatalog(deps.register, deps.connectors);
@@ -216,6 +265,91 @@ export function createConnectionService(deps: StudioDeps) {
     },
 
     test,
+
+    async listAccounts(call: BrandCall, connectionId: string): Promise<DiscoveredAccount[]> {
+      const row = await deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, (tx) =>
+        loadRow(tx, connectionId),
+      );
+      if (row.status === 'revoked') {
+        throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
+      }
+      const port = deps.connectors.get(row.provider);
+      if (!isZernioConnector(port)) {
+        throw new StudioError('UNSUPPORTED_CAPABILITY', {
+          message_fa: 'کشف حساب فقط برای اتصال زرنیو است.',
+        });
+      }
+      const listed = await port.listAccounts(connectorContext(row, call.trace_id));
+      const rank = (platform: string): number => (platform === 'instagram' ? 0 : platform === 'linkedin' ? 1 : 2);
+      return [...listed]
+        .sort((a, b) => rank(a.platform) - rank(b.platform) || a.id.localeCompare(b.id))
+        .map((item) => ({
+          id: item.id,
+          platform: item.platform,
+          profile_id: item.profile_id,
+          profile_name: item.profile_name,
+          username: item.username,
+          display_name: item.display_name,
+          is_active: item.is_active,
+          needs_reconnection: item.needs_reconnection,
+        }));
+    },
+
+    async mapAccount(call: BrandCall, connectionId: string, accountId: string): Promise<ConnectionView> {
+      const scope = { workspaceId: call.workspace_id, brandId: call.brand_id };
+      const row = await deps.db.tenant(scope, (tx) => loadRow(tx, connectionId));
+      if (row.status === 'revoked') {
+        throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
+      }
+      const port = deps.connectors.get(row.provider);
+      if (!isZernioConnector(port)) {
+        throw new StudioError('UNSUPPORTED_CAPABILITY', {
+          message_fa: 'نگاشت حساب فقط برای اتصال زرنیو است.',
+        });
+      }
+      const listed = await port.listAccounts(connectorContext(row, call.trace_id));
+      const account = listed.find((item) => item.id === accountId);
+      if (!account) {
+        throw new StudioError('NOT_FOUND', { message_fa: 'این حساب روی کلید فعلی زرنیو نیست.' });
+      }
+      const taken = await deps.db.tenant({ workspaceId: call.workspace_id }, (tx) =>
+        connectionRepo.findActiveAccountMapping(tx, call.workspace_id, row.provider, account.id),
+      );
+      if (taken && taken.id !== row.id) {
+        throw new StudioError('CONFLICT', {
+          message_fa: 'این حساب زرنیو به برند دیگری در همین فضای کاری نگاشته شده است.',
+        });
+      }
+      const config = {
+        ...row.config,
+        profile_id: account.profile_id,
+        account_platform: account.platform,
+      };
+      try {
+        await deps.db.tenant(scope, async (tx) => {
+          const updated = await connectionRepo.mapConnectionAccount(tx, connectionId, {
+            external_account_id: account.id,
+            config,
+          });
+          if (!updated) throw notFound('اتصال');
+          await audit(tx, call, {
+            action: 'connection.map_account',
+            target_type: 'connection',
+            target_id: connectionId,
+            outcome: 'succeeded',
+            metadata: { provider: row.provider, platform: account.platform },
+          });
+        });
+      } catch (error) {
+        if (isUniqueViolation(error, 'connections_workspace_account_key')) {
+          throw new StudioError('CONFLICT', {
+            message_fa: 'این حساب زرنیو به برند دیگری در همین فضای کاری نگاشته شده است.',
+          });
+        }
+        throw error;
+      }
+      return test(call, connectionId);
+    },
 
     /** قطع اتصال: راز نابود می‌شود و قابلیت‌ها پاک می‌شوند؛ فقط همین اتصال متوقف می‌شود. */
     async revoke(call: BrandCall, connectionId: string): Promise<ConnectionView> {

@@ -65,6 +65,45 @@ export async function getConnection(tx: Tx, connectionId: string): Promise<Conne
   return result.rows[0] ?? null;
 }
 
+export async function findActiveAccountMapping(
+  tx: Tx,
+  workspaceId: string,
+  provider: string,
+  externalAccountId: string,
+): Promise<{ id: string; brand_id: string } | null> {
+  const result = await tx.query<{ id: string; brand_id: string }>(
+    `SELECT id, brand_id FROM connections
+      WHERE workspace_id = $1 AND provider = $2 AND external_account_id = $3 AND status <> 'revoked'
+      LIMIT 1`,
+    [workspaceId, provider, externalAccountId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function mapConnectionAccount(
+  tx: Tx,
+  connectionId: string,
+  input: { external_account_id: string; config: Record<string, unknown> },
+): Promise<ConnectionRow | null> {
+  const result = await tx.query<ConnectionRow>(
+    `UPDATE connections SET external_account_id = $2, config = $3::jsonb WHERE id = $1 RETURNING ${COLUMNS}`,
+    [connectionId, input.external_account_id, JSON.stringify(input.config)],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function mergeConnectionConfig(
+  tx: Tx,
+  connectionId: string,
+  patch: Record<string, unknown>,
+): Promise<ConnectionRow | null> {
+  const result = await tx.query<ConnectionRow>(
+    `UPDATE connections SET config = coalesce(config, '{}'::jsonb) || $2::jsonb WHERE id = $1 RETURNING ${COLUMNS}`,
+    [connectionId, JSON.stringify(patch)],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function updateConnectionState(
   tx: Tx,
   connectionId: string,

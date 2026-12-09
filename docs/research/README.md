@@ -18,6 +18,7 @@
 | S14 | [Zernio Instagram Posts](https://docs.zernio.com/platforms/instagram/posts) | feed/story/reel؛ مدرک کافی برای Trial در این بررسی یافت نشد. |
 | S15 | [Zernio LinkedIn](https://docs.zernio.com/platforms/linkedin) | DM ندارد؛ comments بر حسب نوع حساب محدود است. |
 | S16 | [Zernio Pricing](https://zernio.com/pricing) و [Multi-tenant](https://docs.zernio.com/multi-tenant) | شروع با دو حساب رایگان و profile جدا؛ هزینه‌های جانبی/سهمیه را مستقل کنترل کنید. |
+| S23 | [Zernio Media Uploads](https://docs.zernio.com/guides/media-uploads) و [Presign](https://docs.zernio.com/media/get-media-presigned-url) | 2026-12-09: presign سپس PUT بدون Authorization؛ فایل موقت هفت روز؛ سقف presign ۵ گیگابایت. |
 | S17 | [Postiz](https://docs.postiz.com/general/introduction) و [مخزن](https://github.com/gitroomhq/postiz-app) | self-host/API قابل ارزیابی؛ AGPL-3.0 در مخزن، نصب واقعی انجام نشده. |
 | S18 | [ویرگول](https://virgool.io/) | دریافت صفحه 502؛ API انتشار اثبات نشده. |
 | S19 | [Google Spam Policies](https://developers.google.com/search/docs/essentials/spam-policies) | راهبرد لینک و تولید ارزشمند؛ از ساخت انبوه لینک برای دست‌کاری رتبه پرهیز شود. |

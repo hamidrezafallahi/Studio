@@ -99,6 +99,11 @@ describe('A07 — تعویض برند بدون نشت داده', () => {
     await owner.fail('getRun', 'NOT_FOUND', { params: { ...b, run_id: runA } });
     await owner.fail('testConnection', 'NOT_FOUND', { params: { ...b, connection_id: connectionA } });
     await owner.fail('revokeConnection', 'NOT_FOUND', { params: { ...b, connection_id: connectionA } });
+    await owner.fail('listConnectionAccounts', 'NOT_FOUND', { params: { ...b, connection_id: connectionA } });
+    await owner.fail('mapConnectionAccount', 'NOT_FOUND', {
+      params: { ...b, connection_id: connectionA },
+      body: { account_id: 'not-this-brand' },
+    });
     // تولید پیش‌نویس برای آیتم برند دیگر: هیچ محتوایی ساخته نمی‌شود.
     const cross = await owner.ok('createRun', {
       params: b,
@@ -267,7 +272,7 @@ describe('اتصال‌ها بدون موفقیت ساختگی', () => {
     assert.ok(find('instagram', 'trial_reel_publish')?.every((row) => row.status === 'manual_only'));
     assert.ok(find('linkedin', 'dm_send')?.every((row) => row.status === 'manual_only' || row.status === 'unsupported'));
     for (const entry of catalog.items) {
-      if (entry.manifest.provider_id === 'fake' || entry.manifest.provider_id === 'cms') {
+      if (entry.manifest.provider_id === 'fake' || entry.manifest.provider_id === 'cms' || entry.manifest.provider_id === 'zernio') {
         assert.equal(entry.connectable, true, entry.manifest.provider_id);
         continue;
       }
@@ -284,6 +289,9 @@ describe('اتصال‌ها بدون موفقیت ساختگی', () => {
     const cms = catalog.items.find((entry) => entry.manifest.provider_id === 'cms');
     assert.equal(cms?.connectable, true);
     assert.ok(cms?.register.every((row) => !row.account_evidence.verified));
+    const zernio = catalog.items.find((entry) => entry.manifest.provider_id === 'zernio');
+    assert.equal(zernio?.connectable, true);
+    assert.ok(zernio?.register.every((row) => !row.account_evidence.verified));
   });
 
   it('با خاموش‌بودن دادهٔ نمونه، برند و اتصال نمونه ساخته نمی‌شود', async () => {

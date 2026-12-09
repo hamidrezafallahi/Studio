@@ -155,6 +155,34 @@ describe('قرارداد کانکتور نمونه', () => {
     assert.throws(() => requireCapability(expired, 'feed_publish', NOW));
   });
 
+  it('خطای قابلیت، پشتیبانی‌نشده را از پیاده‌سازی‌شدهٔ unverified جدا می‌کند', () => {
+    try {
+      requireCapability(
+        [{ action: 'media_upload', status: 'unsupported', reason_code: 'PROVIDER_DOC_UNSUPPORTED', expires_at: null }],
+        'media_upload',
+        NOW,
+      );
+      assert.fail('expected throw');
+    } catch (error) {
+      assert.equal(error instanceof StudioError && error.code, 'UNSUPPORTED_CAPABILITY');
+      const details = error instanceof StudioError ? error.details : [];
+      assert.equal(details?.find((item) => item.path === 'capability')?.message, 'unsupported');
+    }
+    try {
+      requireCapability(
+        [{ action: 'media_upload', status: 'needs_access', reason_code: 'ACCOUNT_NOT_MAPPED', expires_at: null }],
+        'media_upload',
+        NOW,
+      );
+      assert.fail('expected throw');
+    } catch (error) {
+      assert.equal(error instanceof StudioError && error.code, 'UNSUPPORTED_CAPABILITY');
+      const details = error instanceof StudioError ? error.details : [];
+      assert.equal(details?.find((item) => item.path === 'capability')?.message, 'unverified');
+      assert.match(error instanceof StudioError ? error.message_fa : '', /verified نیست/);
+    }
+  });
+
   it('سنجهٔ ناموجود null است نه صفر و همهٔ مقدارها برچسب sample دارند', async () => {
     const port = createFakeConnector();
     const ctx = context();

@@ -78,9 +78,24 @@ export type MediaRef = z.infer<typeof MediaRef>;
 export const PrepareMediaInput = z.strictObject({ action: Slug, media: z.array(MediaRef) });
 export type PrepareMediaInput = z.infer<typeof PrepareMediaInput>;
 
+/** ارجاع موقت رسانه نزد ارائه‌دهنده؛ نشانی امضاشدهٔ PUT اینجا ذخیره نمی‌شود. */
+export const PreparedMediaItem = z
+  .strictObject({
+    asset_id: Uuid,
+    checksum: Sha256,
+    provider_key: z.string().min(1).max(512),
+    public_url: z.string().min(8).max(2048),
+    media_type: z.enum(['image', 'video', 'gif']),
+    role: z.enum(['media', 'cover']),
+    expires_at: UtcTimestamp,
+  })
+  .meta({ id: 'PreparedMediaItem', description: 'رسانهٔ موقت آپلودشده؛ عمر معمولاً هفت روز است' });
+export type PreparedMediaItem = z.infer<typeof PreparedMediaItem>;
+
 export const PreparedMedia = z.strictObject({
   ok: z.boolean(),
   provider_media_ids: z.array(ProviderId),
+  items: z.array(PreparedMediaItem),
   error_code: ErrorCode.nullable(),
 });
 export type PreparedMedia = z.infer<typeof PreparedMedia>;
@@ -98,6 +113,10 @@ export const PublishInput = z.strictObject({
     hash: Sha256,
     media: z.array(MediaRef),
   }),
+  /** رسانهٔ از قبل آماده‌شده (آپلود موقت زرنیو). نبودش یعنی adapter باید رد کند، نه حدس URL. */
+  prepared_media: z.array(PreparedMediaItem).optional(),
+  /** تعداد اسلاید/فریم تأییدشده؛ کمتر بودن رسانهٔ آماده‌شده انتشار ناقص است. */
+  expected_media_count: z.int().positive().optional(),
 });
 export type PublishInput = z.infer<typeof PublishInput>;
 
@@ -178,9 +197,23 @@ export interface ConnectorContext {
   };
   /** مقدار راز را برمی‌گرداند؛ نتیجه نباید log، ذخیره یا به مدل داده شود. */
   readonly resolveSecret: () => Promise<string | null>;
+  /**
+   * خواندن بایت دارایی از فروشگاه مستأجر. مسیر فایل سیستم پذیرفته نمی‌شود.
+   * نبود دارایی یا برند دیگر باید null برگردد، نه فایل خارج از محدوده.
+   */
+  readonly readMedia?: (ref: MediaRef) => Promise<ResolvedLocalMedia | null>;
   readonly now: () => Date;
   readonly trace_id: string;
   readonly signal?: AbortSignal;
+}
+
+/** فایل محلی پس از isolation و sniff؛ فقط داخل adapter مصرف می‌شود. */
+export interface ResolvedLocalMedia {
+  readonly bytes: Uint8Array;
+  readonly filename: string;
+  readonly mime: string;
+  readonly kind: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface ConnectorPort {

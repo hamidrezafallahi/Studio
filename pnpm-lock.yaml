@@ -254,6 +254,28 @@ importers:
         specifier: workspace:*
         version: link:../../contracts
 
+  packages/connectors/zernio:
+    dependencies:
+      '@studio/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@studio/security':
+        specifier: workspace:*
+        version: link:../../security
+    devDependencies:
+      '@studio/config':
+        specifier: workspace:*
+        version: link:../../../config
+      '@studio/connector-fake':
+        specifier: workspace:*
+        version: link:../fake
+      '@studio/connectors':
+        specifier: workspace:*
+        version: link:..
+      '@studio/media':
+        specifier: workspace:*
+        version: link:../../media
+
   packages/contracts:
     dependencies:
       zod:
@@ -318,6 +340,9 @@ importers:
       '@studio/connector-telegram':
         specifier: workspace:*
         version: link:../connectors/telegram
+      '@studio/connector-zernio':
+        specifier: workspace:*
+        version: link:../connectors/zernio
       '@studio/connectors':
         specifier: workspace:*
         version: link:../connectors

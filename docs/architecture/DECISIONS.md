@@ -55,3 +55,9 @@ ADR-022 (به‌روزرسانی M2): اجرای run‌های داخلی بی‌
 | شناسه | وضعیت | تصمیم | گزینه‌های ردشده | اثر migration | شواهد |
 |---|---|---|---|---|---|
 | ADR-034 | accepted | انتشار مقاله روی **سایت‌های اختصاصی با API HTTPS** است، نه وردپرس. Adapter اجرایی `packages/connectors/cms` با قرارداد `studio-article-v1` و نگاشت مسیر در config اتصال. وردپرس فقط README اختیاری می‌ماند. MCP روی هر سایت لازم نیست. | WordPress-first (ADR-006)؛ MCP جدا روی هر سایت مشتری | ندارد | آزمون mock `packages/connectors/cms/src/cms.contract.test.ts`؛ هیچ حساب واقعی verified نیست |
+
+## تصمیم مالک — مسیر Zernio (2026-12-09)
+
+| شناسه | وضعیت | تصمیم | گزینه‌های ردشده | اثر migration | شواهد |
+|---|---|---|---|---|---|
+| ADR-035 | accepted | Zernio مسیر انتشار منتخب است **فقط برای اتصال‌هایی که مالک صریحاً می‌سازد**. کلید از vault همان اتصال یا ارجاع صریح `credential_source=env` + `env_key=ZERNIO_API_KEY` خوانده می‌شود؛ fallback خاموش به محیط ممنوع است. زمان‌بندی با worker استودیو است نه `scheduledFor` زرنیو. API v1 مستند (پشتیبانی تا 2027-03-07)؛ بدون SDK npm. ZIP دستی می‌ماند. M4 CMS زنده همچنان مسدود خارجی است و passed جعل نمی‌شود. نگاشت حساب قابلیت انتشار را verified نمی‌کند؛ reason ‏`FIRST_LIVE_AUTHORIZED` اجازهٔ اولین Intent تأییدشده را می‌دهد و فقط پس از انتشار زندهٔ موفق همان قالب `LIVE_PUBLISH_PROVEN` می‌شود. | خاموش‌ماندن سراسری Zernio (ADR-012/019 برای هسته همچنان درست است)؛ فعال‌سازی همهٔ برندها؛ Meta OAuth مستقیم در این برش؛ علامت verified پیش از انتشار زنده | ندارد | [M5-PLAN.md](../implementation/M5-PLAN.md)، docs.zernio.com خوانده‌شده 2026-12-09 |

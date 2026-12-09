@@ -3,7 +3,16 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { PACKS_DIR, loadIndustryPacks, loadRuntimeConfig } from './index.ts';
+import {
+  APP_ROLE,
+  MAIN_DATABASE,
+  MIGRATOR_ROLE,
+  PACKS_DIR,
+  REPO_ROOT,
+  loadIndustryPacks,
+  loadRuntimeConfig,
+  resolveDatabaseUrls,
+} from './index.ts';
 
 describe('تنظیمات اجرا', () => {
   it('پیش‌فرض‌ها: local، دادهٔ نمونه روشن، بدون نیاز به هیچ کلید', () => {
@@ -36,6 +45,58 @@ describe('تنظیمات اجرا', () => {
     assert.throws(() => loadRuntimeConfig({ STUDIO_API_PORT: 'abc' }));
     assert.throws(() => loadRuntimeConfig({ STUDIO_PROFILE: 'cloud' }));
     assert.throws(() => loadRuntimeConfig({ STUDIO_PROFILE: 'server' }), /STUDIO_DATABASE_URL/);
+  });
+});
+
+describe('نشانی پایگاه داده', () => {
+  it('پروفایل local بدون STUDIO_DATABASE_URL نقش برنامه را از STUDIO_HOME می‌سازد', () => {
+    const home = mkdtempSync(join(tmpdir(), 'studio-local-db-'));
+    const appPassword = 'app-secret-test-only';
+    const migratorPassword = 'migrator-secret-test-only';
+    try {
+      writeFileSync(
+        join(home, 'local-secrets.json'),
+        JSON.stringify({
+          superuser_password: 'super-secret-test-only',
+          migrator_password: migratorPassword,
+          app_password: appPassword,
+        }),
+      );
+      const config = loadRuntimeConfig({
+        STUDIO_PROFILE: 'local',
+        STUDIO_HOME: home,
+        STUDIO_PG_PORT: '54329',
+      });
+      assert.equal(config.databaseUrl, undefined);
+      const urls = resolveDatabaseUrls(config);
+      assert.equal(urls.app.startsWith(`postgres://${APP_ROLE}:`), true);
+      assert.equal(urls.app.includes(`@127.0.0.1:54329/${MAIN_DATABASE}`), true);
+      assert.equal(urls.app.includes(appPassword), true);
+      assert.equal(urls.migrator.startsWith(`postgres://${MIGRATOR_ROLE}:`), true);
+      assert.equal(urls.migrator.includes(migratorPassword), true);
+      assert.equal(urls.app.includes(migratorPassword), false);
+      assert.equal(JSON.stringify(config).includes(appPassword), false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('پروفایل server نشانی تزریق‌شده را بدون ساخت خوشهٔ محلی نگه می‌دارد', () => {
+    const injected = 'postgres://studio_app:injected-secret-test-only@db.example.invalid:5432/studio';
+    const config = loadRuntimeConfig({
+      STUDIO_PROFILE: 'server',
+      STUDIO_DATABASE_URL: injected,
+    });
+    const urls = resolveDatabaseUrls(config);
+    assert.equal(urls.app, injected);
+    assert.equal(urls.migrator, injected);
+  });
+
+  it('probe رسانه همان نقش برنامه را می‌گیرد و به STUDIO_DATABASE_URL اجباری وابسته نیست', () => {
+    const source = readFileSync(join(REPO_ROOT, 'scripts', 'probe-zernio-media.ts'), 'utf8');
+    assert.match(source, /resolveDatabaseUrls\(config\)\.app/);
+    assert.equal(source.includes('STUDIO_DATABASE_URL missing'), false);
+    assert.equal(/if\s*\(\s*!config\.databaseUrl\s*\)/.test(source), false);
   });
 });
 

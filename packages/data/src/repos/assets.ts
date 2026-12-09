@@ -4,20 +4,23 @@ import { iso, type Tx } from '../db.ts';
 interface AssetRow extends Omit<AssetView, 'created_at' | 'byte_size'> {
   byte_size: string | number;
   storage_key: string;
+  metadata: Record<string, unknown>;
   created_at: Date;
 }
 
 const COLUMNS =
   'id, brand_id, kind, provenance, mime, byte_size, checksum, width, height, duration_ms, language, filename, ' +
-  'title_fa, license, consent, parent_asset_id, version, is_sample, created_by, created_at, storage_key';
+  'title_fa, license, consent, parent_asset_id, version, is_sample, created_by, created_at, storage_key, metadata';
 
 export interface AssetRecord {
   view: AssetView;
   storage_key: string;
+  metadata: Record<string, unknown>;
 }
 
-const toRecord = ({ storage_key, ...row }: AssetRow): AssetRecord => ({
+const toRecord = ({ storage_key, metadata, ...row }: AssetRow): AssetRecord => ({
   storage_key,
+  metadata: metadata ?? {},
   view: { ...row, byte_size: Number(row.byte_size), created_at: iso(row.created_at) },
 });
 

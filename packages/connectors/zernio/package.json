@@ -1,0 +1,20 @@
+{
+  "name": "@studio/connector-zernio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "کانکتور مسیر Zernio برای انتشار شبکه‌های اجتماعی؛ آزمون mock گواه اتصال زنده نیست",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@studio/contracts": "workspace:*",
+    "@studio/security": "workspace:*"
+  },
+  "devDependencies": {
+    "@studio/config": "workspace:*",
+    "@studio/connector-fake": "workspace:*",
+    "@studio/connectors": "workspace:*",
+    "@studio/media": "workspace:*"
+  }
+}

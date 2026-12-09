@@ -8,6 +8,8 @@ import type { RuntimeConfig } from '@studio/config';
 import { REPO_ROOT } from '@studio/config';
 import { FakeProviderState } from '@studio/connector-fake';
 import type { TelegramFetch, TelegramUpdate } from '@studio/connector-telegram';
+
+type ZernioFetch = (input: string, init: RequestInit) => Promise<Response>;
 import {
   assetFileRoute,
   assetUploadRoute,
@@ -222,7 +224,14 @@ export interface Harness {
 }
 
 export async function createHarness(
-  options: { sampleData?: boolean; now?: string; browserPath?: string; ffmpegPath?: string } = {},
+  options: {
+    sampleData?: boolean;
+    now?: string;
+    browserPath?: string;
+    ffmpegPath?: string;
+    zernioFetch?: ZernioFetch;
+    zernioEnv?: NodeJS.ProcessEnv;
+  } = {},
 ): Promise<Harness> {
   const database = await createTestDatabase();
   const logs: string[] = [];
@@ -263,6 +272,10 @@ export async function createHarness(
     faults,
     telegramFetch: telegram.fetch,
     telegramApiOrigin: 'https://telegram.example.invalid',
+    zernioEnv: options.zernioEnv ?? {},
+    zernioFetch:
+      options.zernioFetch ??
+      (async () => new Response(JSON.stringify({ error: 'test isolation' }), { status: 503 })),
   });
   const app = await buildApp({
     studio,

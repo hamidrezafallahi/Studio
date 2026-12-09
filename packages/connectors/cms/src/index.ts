@@ -295,7 +295,7 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
     validateConnection,
 
     async prepareMedia() {
-      return { ok: true, provider_media_ids: [], error_code: null };
+      return { ok: true, provider_media_ids: [], items: [], error_code: null };
     },
 
     async publish(ctx, input: PublishInput) {

@@ -2,7 +2,7 @@
 
 **مالک محصول:** Hamidreza Fallahi (`@hamidrezafalahi.ir`)  
 **شناسهٔ محصول:** Content Studio / استودیو محتوای برند — Instagram فقط **یک کانال** است، نه نام کل محصول.  
-**وضعیت اتصال زنده:** adapterهای اجرایی: `packages/connectors/fake`، `packages/connectors/cms` (آزمون mock)، کلاینت تلگرام مالک (آزمون mock). هیچ اتصال واقعی به Instagram، LinkedIn، Telegram، وردپرس یا سایت اختصاصی **تأیید و verified نشده** است.
+**وضعیت اتصال زنده:** adapterهای اجرایی: `fake`، `cms` (mock)، تلگرام مالک، `zernio` (M5.1–M5.4: کلید، نگاشت، آپلود زندهٔ یک تصویر توسط مالک، انتشار mock). هیچ انتشار Instagram/LinkedIn/CMS **account_verified** نیست.
 
 ---
 
@@ -107,7 +107,7 @@
 
 ## ۵. کار باقی‌مانده: M4 — M8
 
-وضعیت در [PROGRESS.md](PROGRESS.md): M0–M3 **`passed`**؛ M4 **`in_progress`** (M4.1–M4.3 mock؛ M4.4 نگاشت مسیر mock). M5–M8 **`not_started`**. زیر، **برش‌های پیشنهادی به ترتیب** برای implementer بعدی است؛ وابستگی‌ها طبق [README.md](README.md).
+وضعیت در [PROGRESS.md](PROGRESS.md): M0–M3 **`passed`**؛ M4 **`in_progress`** (M4.1–M4.3 mock؛ M4.4 نگاشت مسیر mock). M5 **`in_progress`** (M5.1–M5.3). M6–M8 **`not_started`**. زیر، **برش‌های پیشنهادی به ترتیب** برای implementer بعدی است؛ وابستگی‌ها طبق [README.md](README.md).
 
 ### M4 — Telegram مالک + CMS نمونه در staging
 
@@ -137,15 +137,13 @@
 
 **وابستگی:** M4.
 
-**موانع:** OAuth Meta/LinkedIn، scopeها، سیاست `draft_only` و سقف بودجه مالک؛ Zernio عمداً پیش‌فرض **استفاده نمی‌شود** (جدول تصمیم‌های باز PROGRESS).
+**موانع:** سیاست `draft_only`؛ سهمیهٔ دو حساب رایگان Zernio. مسیر Zernio برای اتصال صریح انتخاب شده (ADR-035). M5.4 انتشار mock آماده است؛ قابلیت انتشار live-verified نیست.
 
 **برش‌های پیشنهادی:**
 
-1. Manifest + health برای `packages/connectors/instagram` و `linkedin`؛ بدون فعال‌سازی تا مدرک scope.
-2. مسیر **manual**: تکمیل ManualTask + ثبت URL پست (طراحی در M3.5 به M5 موکول شد) روی connection هدف.
-3. یک action منتخب (مثلاً feed post یا carousel) با fake → سپس sandbox حساب مالک؛ evidence جدا برای `doc_supported` vs `account_verified`.
-4. URL امضاشدهٔ دارایی برای آپلود رسانه (موکول از ADR-031).
-5. `M5.md` + به‌روزرسانی capability register فقط با evidence.
+1. **M5.1–M5.4 انجام‌شده** (انتشار زنده verified نیست).
+2. **M5.5** آشتی کامل وضعیت و پایش.
+3. **M5.6** داشبورد صف؛ سپس پذیرش زندهٔ مالک؛ سپس M5.7 لینکدین.
 
 **نکته:** بستهٔ ZIP دستی (`downloadContentPackage`) همین حالا مسیر رسمی پیش از M5 است (ADR-019).
 
@@ -197,9 +195,9 @@
 
 ## ۶. توصیهٔ واحد برای برش **بعدی**
 
-**M4.4b / دروازه:** نشانی HTTPS staging و (در صورت تفاوت با studio-article-v1) مسیرها یا OpenAPI. توکن را در چت نفرستید؛ در فرم اتصال داشبورد ذخیره شود.
+**M5.4:** انتشار اینستاگرام از Intent/worker با `publishNow`؛ پس از پذیرش آپلود زندهٔ مالک در صورت تمایل.
 
-بدون آن، M4.5 (لینک واقعی مقاله) بسته نمی‌شود. رسانه تا سند API مالک ساخته نمی‌شود.
+M4.4b (HTTPS staging + token در فرم) مسدود خارجی می‌ماند و اولویت فعلی مالک نیست.
 
 ---
 
@@ -207,10 +205,10 @@
 
 | حوزه | مسیر |
 |---|---|
-| migrations | `packages/data/migrations/0001_core.sql` … `0005_telegram_context.sql` |
+| migrations | `packages/data/migrations/0001_core.sql` … `0007_zernio_media.sql` |
 | execution / publish | `packages/orchestration/src/execution.ts`، `apps/worker/src/main.ts` |
 | media / render | `packages/media/`، `workflows/src/editorial/visual-render.ts` |
-| fake + cms (cms فقط mock تا آزمون حساب) | `packages/connectors/fake/src/`، `packages/connectors/cms/src/` |
+| fake + cms + zernio (zernio بدون publish تا M5.4) | `packages/connectors/fake/src/`، `packages/connectors/cms/src/`، `packages/connectors/zernio/src/` |
 | telegram (mock؛ ربات زنده نیست) | `packages/connectors/telegram/src/`، `packages/orchestration/src/telegram.ts` |
 | wordpress (فقط spec؛ استفاده نمی‌شود) | `packages/connectors/cms/wordpress/README.md` |
 | acceptance tests | `tests/acceptance/m0-gate.test.ts` … `m3-gate.test.ts`، `m2-execution.test.ts`، `m4-telegram.test.ts` |
@@ -221,6 +219,95 @@
 ## ۸. Work log / Changelog
 
 _(جدیدترین ورودی در **بالای** این بخش اضافه شود.)_
+
+### 2026-12-09 — Cursor Grok 4.6 — اصلاح M5.3: UNSUPPORTED_CAPABILITY روی آپلود زنده
+
+- **هدف برش:** فرمان تأییدشدهٔ مالک `node scripts/probe-zernio-media.ts --confirm-upload --asset-id=01a25a58-e3c6-7cc7-b25a-e871b087d368` دیگر به‌خاطر قابلیت کهنه رد نشود؛ بدون انتشار و بدون ساخت اتصال تازه.
+- **علت ریشه:** خشک‌اجرا فقط نگاشت/دارایی را می‌سنجد و `guardConnector` را صدا نمی‌زند. آپلود زنده `prepareMedia` را با `action: media_upload` از مسیر نگهبان می‌برد. نگهبان فقط ردیف‌های `capabilities` همان اتصال را می‌پذیرد که `status === verified` باشند. نگاشت M5.2 (پیش از وجود `media_upload` در کشف) آن ردیف را ننوشته بود؛ probe هم فقط `{ error: "UNSUPPORTED_CAPABILITY" }` چاپ می‌کرد.
+- **رفع:** پیش از PUT، `discoverCapabilities` همان اتصال در پایگاه نوشته می‌شود (`refreshCapabilities`). برای حساب نگاشته‌شده `media_upload` verified می‌شود؛ `feed_publish` / `carousel_publish` / `reel_publish` / `story_publish` verified نمی‌شوند. نگهبان دور زده نمی‌شود. پیام خطا وضعیت/reason_code را جدا می‌کند (unsupported در برابر implemented-but-unverified).
+- **فایل‌های اصلی:** `packages/orchestration/src/zernio-media.ts`، `packages/orchestration/src/connections.ts`، `packages/connectors/src/index.ts`، `scripts/probe-zernio-media.ts`، `tests/acceptance/m5-zernio-media.test.ts`، `packages/connectors/zernio/src/zernio.contract.test.ts`، `packages/connectors/fake/src/fake.contract.test.ts`
+- **فرمان‌های آزمون:** پذیرش `m5-zernio-media.test.ts` → **۹ از ۹**؛ `zernio.contract.test.ts` ۱۲ از ۱۲؛ `media.test.ts` ۱۲ از ۱۲؛ `fake.contract.test.ts` ۱۲ از ۱۲؛ `pnpm typecheck` بدون خطا؛ `pnpm contracts:check` هم‌خوان. آپلود زنده تکرار نشد.
+- **محیط:** Windows؛ mock HTTP؛ بدون `POST /v1/posts`؛ پایگاه مالک reset نشد و اتصال بازسازی نشد
+- **نتیجه:** passed (کد + mock). آپلود زنده را این agent اجرا نکرد.
+- **مانع‌ها:** هیچ؛ M5.4 شروع نشد
+- **مهاجرت:** migration تازه نیست. اگر `0007_zernio_media` روی پایگاه محلی قبلاً اجرا شده، `pnpm db:migrate` لازم نیست. اتصال موجود را حذف نکنید.
+- **فرمان تأیید مالک:** `node scripts/probe-zernio-media.ts --confirm-upload --asset-id=01a25a58-e3c6-7cc7-b25a-e871b087d368`
+- **برش پیشنهادی بعدی:** M5.4 فقط پس از تأیید مالک روی آپلود زنده
+
+### 2026-12-09 — Cursor Grok 4.6 — اصلاح M5.3: خشک‌اجرا دارایی را صفر آیتم برنمی‌گرداند
+
+- **هدف برش:** فرمان مالک `node scripts/probe-zernio-media.ts --asset-id=01a25a58-e3c6-7cc7-b25a-e871b087d368` باید در خشک‌اجرا یک تصویر معتبر بدهد، نه `ok: true` با `item_count: 0`.
+- **علت ریشه:** `prepare` وقتی `confirm_upload` نبود بدون خواندن دارایی برمی‌گشت (`items: []`). parser شناسه، isolation برند، و فایل محلی مقصر نبودند؛ دارایی در فضای کاری/برند موجود و خوانا بود.
+- **فایل‌های اصلی:** `packages/orchestration/src/zernio-media.ts`، `packages/orchestration/src/assets.ts` (`loadStored` همان مسیر دانلود داشبورد)، `scripts/probe-zernio-media.ts`، `tests/acceptance/m5-zernio-media.test.ts`
+- **فرمان‌های آزمون:** `node scripts/run-tests.ts --only "tests/acceptance/m5-zernio-media.test.ts"` → **۷ از ۷** موفق، صفر skip؛ `pnpm typecheck` بدون خطا؛ فرمان مالک (بدون `--confirm-upload`) → `ok: true`، `dry_run: true`، `charge_risk: false`، `item_count: 1`، `posts_called: false`، `public_url` ساختگی `https://dry-run.invalid/not-uploaded`. نقش فایل از نام: `cover`.
+- **محیط:** Windows؛ Postgres محلی مالک (بدون reset)؛ بدون PUT/presign زنده و بدون `POST /v1/posts`؛ نگاشت حساب تغییر نکرد
+- **نتیجه:** passed (خشک‌اجرا). آپلود زنده اجرا نشد.
+- **شواهد:** خروجی probe همان دارایی انتخاب‌شده از داشبورد؛ آزمون‌های mock رگرسیون صفر آیتم، برند دیگر و نوع نامجاز
+- **مانع‌ها:** هیچ؛ M5.4 شروع نشد
+- **برش پیشنهادی بعدی:** M5.4 انتشار اینستاگرام پس از تأیید مالک
+
+### 2026-12-09 — Cursor Grok 4.6 — M5.4 انتشار اینستاگرام از زرنیو
+
+- **هدف برش:** انتشار تأییدشده از Intent/worker با `POST /v1/posts`؛ بدون معماری موازی؛ بدون انتشار زنده از این چت.
+- **فایل‌های اصلی:** `packages/connectors/zernio/src/publishing.ts`، `index.ts`، `client.ts`، `packages/connectors/src/index.ts` (`FIRST_LIVE_AUTHORIZED`)، `packages/orchestration/src/execution.ts`، `zernio-publish.ts`، مسیر `previewZernioPublish`، `scripts/probe-zernio-publish.ts`. migration تازه لازم نبود.
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:check` هم‌خوان؛ `pnpm test` → **۳۴۶ از ۳۴۶** موفق، صفر skip؛ `pnpm build` موفق
+- **محیط:** Windows؛ HTTP ساختگی برای posts/presign/PUT. **این برش پست اینستاگرام زنده نفرستاد.**
+- **نتیجه:** passed (کد + mock). قابلیت‌های `feed_publish` / `carousel_publish` / `reel_publish` / `story_publish` live-verified نیستند.
+- **شواهد آپلود زندهٔ M5.3 (مالک):** احراز موفق؛ حساب `hamidrezafalahi.ir`؛ نگاشت فعال؛ resolve و checksum موفق؛ آپلود واقعی یک تصویر؛ `charge_risk: false`؛ `dry_run: false`؛ `item_count: 1`؛ `posts_called: false`؛ انقضا `2026-12-16T13:29:06.006Z`. کاروسل و ویدئو زنده آزموده نشدند.
+- **مانع‌ها:** سیاست برند ممکن است `draft_only` باشد؛ اولین انتشار زنده فقط با تأیید صریح مالک روی همان محتوا و مقصد
+- **برش پیشنهادی بعدی:** M5.5 آشتی؛ توقف پیش از LinkedIn
+- **اقدام مالک (خشک‌اجرا، فارسی):**
+  1. سیاست برند را از «فقط پیش‌نویس» به حالت نیازمند تأیید ببرید اگر هنوز `draft_only` است.
+  2. محتوا را با تصویر/کاروسل آماده کنید و نسخه را تأیید کنید.
+  3. در ریشهٔ پروژه: `node scripts/probe-zernio-publish.ts --content-id=<شناسه-محتوا>`
+  4. انتظار: `ok: true`، `dry_run: true`، `posts_called: false`، حساب نگاشته‌شده، نوع محتوا، کپشن، ترتیب رسانه، نتیجهٔ بودجه، payload بدون راز.
+  5. این فرمان پست نمی‌سازد و فایل تازه آپلود نمی‌کند. انتشار زنده فقط پس از Intent + تأیید همان نسخه و اجرای worker است و از این چت انجام نمی‌شود.
+
+### 2026-12-09 — Cursor Grok 4.6 — اصلاح probe رسانه برای پروفایل local
+
+- **هدف برش:** `scripts/probe-zernio-media.ts` مثل CLI و API از `resolveDatabaseUrls(config).app` استفاده کند تا در پروفایل local بدون `STUDIO_DATABASE_URL` به Postgres توکار وصل شود.
+- **فایل‌های اصلی:** `scripts/probe-zernio-media.ts`، `config/src/config.test.ts`
+- **فرمان‌های آزمون:** `node scripts/run-tests.ts --unit --only "config/src/config.test.ts"` → ۸ از ۸ موفق، صفر skip؛ `node scripts/probe-zernio-media.ts` (بدون `--confirm-upload`) → `ok: true`، `dry_run: true`، `posts_called: false`
+- **محیط:** Windows؛ پروفایل local با `STUDIO_HOME` خارج از مخزن؛ Postgres توکار روی پورت پیش‌فرض. بدون آپلود و بدون انتشار
+- **نتیجه:** passed
+- **شواهد:** رگرسیون `نشانی پایگاه داده` در `config.test.ts`؛ خروجی probe فقط وضعیت اتصال است و نشانی/رمز پایگاه را چاپ نمی‌کند
+- **مانع‌ها:** هیچ؛ M5.4 شروع نشد
+- **برش پیشنهادی بعدی:** M5.4 انتشار اینستاگرام پس از تأیید مالک
+
+### 2026-12-09 — Cursor Grok 4.6 — M5.3 آپلود رسانه زرنیو
+
+- **هدف برش:** آپلود خودکار دارایی محلی به زرنیو با presign و PUT؛ بدون انتشار پست.
+- **فایل‌های اصلی:** `packages/connectors/zernio/src/media.ts`، `packages/orchestration/src/zernio-media.ts`، `packages/data/migrations/0007_zernio_media.sql`، مسیر `prepareZernioMedia`، `scripts/probe-zernio-media.ts`
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:check` هم‌خوان؛ `pnpm test` → **۳۲۱ از ۳۲۱** موفق، صفر skip؛ `pnpm build` موفق
+- **محیط:** Windows؛ HTTP ساختگی برای presign و PUT. **آپلود زنده اجرا نشد.**
+- **نتیجه:** passed (کد + mock). انتشار verified نیست.
+- **شواهد:** آزمون‌های `media.test.ts` و `tests/acceptance/m5-zernio-media.test.ts` mock هستند و گواه آپلود زنده نیستند
+- **مانع‌ها:** پذیرش زنده فقط با `--confirm-upload` مالک؛ `pnpm db:migrate` برای 0007 روی Postgres محلی
+- **برش پیشنهادی بعدی:** M5.4 انتشار اینستاگرام؛ توقف پیش از LinkedIn
+
+### 2026-12-09 — Cursor Grok 4.6 — اصلاح M5.1 parser و تکمیل M5.2 نگاشت حساب
+
+- **هدف برش:** رفع گزارش نادرست «حساب اینستاگرام نیست» و پیاده‌سازی کشف/نگاشت صریح حساب روی صفحهٔ اتصال‌ها.
+- **علت ریشه:** `GET /v1/accounts` پوشش `accounts` + `hasAnalyticsAccess` دارد؛ شناسه `_id` است نه `id`؛ `profileId` **شیء پروفایل** است (`_id`، `name`). parser قبلی فقط رشته می‌پذیرفت و هر دو حساب معتبر را دور می‌ریخت. `legacy_would_drop: 2`.
+- **فایل‌های اصلی:** `packages/connectors/zernio/src/accounts.ts`، `client.ts`، `packages/data/migrations/0006_zernio_account_map.sql`، `packages/orchestration/src/connections.ts`، `packages/contracts/src/api.ts`، `apps/dashboard/.../connections/page.tsx`، `scripts/probe-zernio-accounts.ts`
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:check` هم‌خوان؛ `pnpm test` → **۳۰۳ از ۳۰۳** موفق، صفر skip؛ `pnpm build` موفق
+- **محیط:** Windows؛ آزمون‌ها mock؛ یک GET خواندنی زنده: HTTP 200، ۲ حساب، ۱ اینستاگرام فعال (`hamidrezafalahi.ir`)، ۱ لینکدین فعال؛ بدون انتشار/آپلود/حذف
+- **نتیجه:** passed (M5.1 parser + M5.2). قابلیت‌های انتشار verified نیستند.
+- **شواهد:** رگرسیون `accounts.test.ts` شکل زنده را بازتولید می‌کند؛ probe خواندنی `profileId` را object گزارش کرد
+- **مانع‌ها:** مالک باید حساب را در داشبورد انتخاب کند؛ `pnpm db:migrate` برای ایندکس 0006 روی Postgres محلی؛ کلید در گزارش نیست
+- **برش پیشنهادی بعدی:** M5.3 آپلود رسانه؛ توقف پیش از انتشار
+
+### 2026-12-09 — Cursor Grok 4.6 — M5.1 پی‌ریزی کانکتور Zernio
+
+- **هدف برش:** کانکتور اجرایی Zernio با fetch تزریقی، احراز هویت vault یا ارجاع صریح `ZERNIO_API_KEY`، آزمون خواندنی فهرست حساب؛ بدون انتشار.
+- **فایل‌های اصلی:** `docs/implementation/M5-PLAN.md`، `M5.md`، `packages/connectors/zernio/src/*`، ثبت در `packages/orchestration/src/index.ts`، فرم اتصال در `apps/dashboard/.../connections/page.tsx`، ADR-035
+- **فرمان‌های آزمون:** `pnpm typecheck` بدون خطا؛ `pnpm contracts:check` هم‌خوان؛ `pnpm test` → **۲۹۳ از ۲۹۳** موفق، صفر skip (قبلاً ۲۸۲ + ۱۱ آزمون zernio)
+- **محیط:** Windows، Node، PostgreSQL آزمون توکار، HTTP ساختگی ‎.invalid؛ هیچ `POST /v1/posts` زنده
+- **نتیجه:** passed (کد + mock). انتشار و نگاشت حساب verified نیستند.
+- **شواهد:** mock؛ حساب زنده آزموده نشد
+- **مانع‌ها:** انتخاب صریح حساب اینستاگرام (M5.2)؛ `draft_only`؛ CMS staging همچنان blocked_external
+- **برش پیشنهادی بعدی:** M5.2 کشف و نگاشت حساب روی همان صفحهٔ اتصال‌ها
+- **اقدام مالک:** در داشبورد برند → اتصال‌ها → افزودن Zernio → منبع «کلید STUDIO_HOME» → افزودن و آزمون. انتظار: وضعیت سالم با متن «هنوز انتخاب نشده». انتشار هنوز کار نمی‌کند.
 
 ### 2026-12-02 — Cursor Grok 4.6 — رفع پرش setup→login
 

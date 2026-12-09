@@ -167,6 +167,7 @@ export function createFakeConnector(state: FakeProviderState = new FakeProviderS
       return {
         ok: true,
         provider_media_ids: input.media.map((item) => `sample_media_${item.checksum.slice(0, 12)}`),
+        items: [],
         error_code: null,
       };
     },

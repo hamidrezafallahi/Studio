@@ -18,12 +18,14 @@ import {
   type FundingRequestView,
   type IntentView,
   type ManualTaskView,
+  type MediaRef,
   type Money,
   type PolicyDecision,
   type RetryIntentBody,
   type WorkerTickResult,
 } from '@studio/contracts';
 import {
+  assetRepo,
   connectionRepo,
   contentRepo,
   executionRepo,
@@ -50,6 +52,7 @@ import { canApprove, evaluatePolicy } from '@studio/policy';
 import type { BrandService, LoadedBrandState } from './brands.ts';
 import type { ConnectionService } from './connections.ts';
 import { audit, notFound, type BrandCall, type StudioDeps, type WorkspaceCall } from './context.ts';
+import type { ZernioMediaService } from './zernio-media.ts';
 
 /**
  * اجرای کنترل‌شده (M2، apps/worker/README.md):
@@ -103,6 +106,7 @@ export function createExecutionService(
   brands: BrandService,
   connections: ConnectionService,
   faults: ExecutionFaults = {},
+  extras: { zernioMedia?: ZernioMediaService } = {},
 ) {
   const scopeOf = (call: { workspace_id: string; brand_id: string }) => ({
     workspaceId: call.workspace_id,
@@ -176,6 +180,61 @@ export function createExecutionService(
       usable: row.status === 'active' && isUsable(capability, deps.now()),
       reason: capability ? `${capability.status}:${capability.reason_code}` : 'NOT_DISCOVERED',
     };
+  }
+
+  async function mediaForIntent(
+    call: BrandCall,
+    intent: IntentRow,
+    connection: ConnectionRow,
+  ): Promise<{ refs: MediaRef[]; prepared?: import('@studio/contracts').PreparedMediaItem[]; expectedCount?: number }> {
+    const revision = await deps.db.tenant(scopeOf(call), async (tx) => {
+      const revisions = await contentRepo.listRevisions(tx, intent.content_id);
+      return revisions[0] ?? null;
+    });
+    if (!revision) throw new StudioError('CONFLICT', { message_fa: 'این محتوا هنوز متنی ندارد.' });
+    const assetIds = revision.asset_ids;
+    const refs: MediaRef[] = [];
+    for (const id of assetIds) {
+      const record = await deps.db.tenant(scopeOf(call), (tx) => assetRepo.getAsset(tx, id));
+      if (!record) throw new StudioError('INVALID_MEDIA', { message_fa: 'دارایی این نسخه پیدا نشد.' });
+      refs.push({
+        asset_id: record.view.id,
+        version: record.view.version,
+        checksum: record.view.checksum,
+        mime: record.view.mime,
+      });
+    }
+    if (connection.provider !== 'zernio') return { refs };
+    if (!extras.zernioMedia) {
+      throw new StudioError('UNSUPPORTED_CAPABILITY', { message_fa: 'آماده‌سازی رسانهٔ زرنیو در این اجرا موجود نیست.' });
+    }
+    const prepared = await extras.zernioMedia.prepare(call, connection.id, {
+      asset_ids: assetIds,
+      confirm_upload: true,
+      scheduled_at_utc: iso(intent.scheduled_at_utc),
+    });
+    if (!prepared.ok) {
+      throw new StudioError(prepared.error_code ?? 'INVALID_MEDIA', {
+        message_fa: 'رسانه برای انتشار زرنیو آماده نشد.',
+      });
+    }
+    return { refs, prepared: [...prepared.items], expectedCount: prepared.items.length };
+  }
+
+  async function persistLiveVerified(call: BrandCall, connection: ConnectionRow, action: string) {
+    await deps.db.tenant(scopeOf(call), async (tx) => {
+      const fresh = await connectionRepo.getConnection(tx, connection.id);
+      if (!fresh) return;
+      const previous = fresh.config['live_verified_actions'];
+      const current =
+        previous && typeof previous === 'object' && !Array.isArray(previous)
+          ? { ...(previous as Record<string, unknown>) }
+          : {};
+      if (typeof current[action] === 'string') return;
+      current[action] = nowIso();
+      await connectionRepo.mergeConnectionConfig(tx, fresh.id, { live_verified_actions: current });
+    });
+    await connections.refreshCapabilities(call, connection.id);
   }
 
   function policyFor(
@@ -805,10 +864,29 @@ export function createExecutionService(
     });
   }
 
-  async function markUnknown(tx: Tx, call: BrandCall, intent: IntentRow, code: ErrorCode, message: string) {
+  async function markUnknown(
+    tx: Tx,
+    call: BrandCall,
+    intent: IntentRow,
+    code: ErrorCode,
+    message: string,
+    result: ConnectorResult | null = null,
+  ) {
     const updated = intent.state === 'unknown'
       ? intent
-      : await transition(tx, intent, 'unknown', { last_error: { code, message_fa: message } });
+      : await transition(tx, intent, 'unknown', {
+          last_error: { code, message_fa: message },
+          ...(result?.external_id
+            ? {
+                result: {
+                  external_id: result.external_id,
+                  external_url: result.external_url,
+                  evidence_ref: result.evidence_ref,
+                  verification: 'provider' as const,
+                },
+              }
+            : {}),
+        });
     await moveContent(tx, intent.content_id, 'publishing_unknown');
     await enqueue(
       tx,
@@ -847,6 +925,7 @@ export function createExecutionService(
       status = await connections.guardedPort(connection).getOperationStatus(connections.connectorContext(connection, call.trace_id), {
         action: intent.action_type,
         idempotency_key: intent.provider_key,
+        external_id: intent.result?.external_id ?? undefined,
       });
     } catch (error) {
       status = {
@@ -1023,6 +1102,7 @@ export function createExecutionService(
     const { intent, connection, text } = prepared;
     let result: ConnectorResult;
     try {
+      const media = await mediaForIntent(call, intent, connection);
       result = await connections.guardedPort(connection).publish(connections.connectorContext(connection, call.trace_id), {
         action: intent.action_type,
         intent_id: intent.id,
@@ -1031,7 +1111,7 @@ export function createExecutionService(
           connection_id: connection.id,
           channel: intent.channel,
           format: intent.format,
-          destination_id: String(intent.target['destination_id'] ?? connection.id),
+          destination_id: String(intent.target['destination_id'] ?? connection.external_account_id ?? connection.id),
           scheduled_at_utc: iso(intent.scheduled_at_utc),
           timezone: String(intent.target['timezone'] ?? 'UTC'),
         },
@@ -1040,14 +1120,31 @@ export function createExecutionService(
           revision: intent.content_revision,
           text,
           hash: intent.payload_hash,
-          media: [],
+          media: media.refs,
         },
+        prepared_media: media.prepared,
+        expected_media_count: media.expectedCount,
       });
     } catch (error) {
-      // خطای پیش از ارسال (نبود قابلیت) قطعی است؛ هر خطای دیگر ممکن است پس از ارسال رخ داده باشد → نامعلوم.
+      // خطای پیش از ارسال قطعی است؛ پس از شروع POST نتیجه نامعلوم است.
       const code: ErrorCode = isStudioError(error) ? error.code : 'UNKNOWN_OUTCOME';
+      const preSend: readonly ErrorCode[] = [
+        'UNSUPPORTED_CAPABILITY',
+        'INVALID_MEDIA',
+        'VALIDATION_FAILED',
+        'NOT_FOUND',
+        'AUTH_EXPIRED',
+        'CONFLICT',
+        'QUOTA_EXHAUSTED',
+        'POLICY_DENIED',
+      ];
       result = {
-        status: code === 'UNSUPPORTED_CAPABILITY' ? 'manual_required' : 'unknown',
+        status:
+          code === 'UNSUPPORTED_CAPABILITY'
+            ? 'manual_required'
+            : preSend.includes(code)
+              ? 'failed'
+              : 'unknown',
         error_code: code,
         external_id: null,
         external_url: null,
@@ -1060,7 +1157,7 @@ export function createExecutionService(
     faults.afterSend?.(intent.id);
 
     // ۳) ثبت نتیجه.
-    return deps.db.tenant(scope, async (tx): Promise<JobOutcome> => {
+    const recorded = await deps.db.tenant(scope, async (tx): Promise<JobOutcome> => {
       const fresh = await executionRepo.getIntent(tx, intent.id, true);
       if (!fresh || fresh.state !== 'executing') return { status: 'succeeded', outcome: 'noop' };
       if (result.status === 'succeeded') {
@@ -1076,6 +1173,7 @@ export function createExecutionService(
           result.status === 'accepted'
             ? 'ارائه‌دهنده درخواست را پذیرفته ولی انتشار هنوز تأیید نشده است.'
             : new StudioError('UNKNOWN_OUTCOME').message_fa,
+          result,
         );
         return { status: 'succeeded', outcome: 'unknown' };
       }
@@ -1120,6 +1218,10 @@ export function createExecutionService(
       });
       return { status: 'failed', outcome: `failed:${code}` };
     });
+    if (recorded.outcome === 'published' && connection.provider === 'zernio') {
+      await persistLiveVerified(call, connection, intent.action_type);
+    }
+    return recorded;
   }
 
   /**

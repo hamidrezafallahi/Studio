@@ -309,6 +309,15 @@ export async function buildApp(options: ApiOptions): Promise<FastifyInstance> {
     createConnection: (ctx) => studio.connections.create(ctx.brand(), ctx.body),
     testConnection: (ctx) => studio.connections.test(ctx.brand(), ctx.params.connection_id),
     revokeConnection: (ctx) => studio.connections.revoke(ctx.brand(), ctx.params.connection_id),
+    listConnectionAccounts: async (ctx) => ({
+      items: await studio.connections.listAccounts(ctx.brand(), ctx.params.connection_id),
+    }),
+    mapConnectionAccount: (ctx) =>
+      studio.connections.mapAccount(ctx.brand(), ctx.params.connection_id, ctx.body.account_id),
+    prepareZernioMedia: (ctx) =>
+      studio.zernioMedia.prepare(ctx.brand(), ctx.params.connection_id, ctx.body),
+    previewZernioPublish: (ctx) =>
+      studio.zernioPublish.preview(ctx.brand(), ctx.params.content_id, ctx.body),
     listPlans: async (ctx) => ({ items: await studio.planning.listPlans(ctx.brand(), ctx.query.week_of) }),
     updateScheduleEntry: (ctx) => studio.planning.updateEntry(ctx.brand(), ctx.params.entry_id, ctx.body),
     listContent: async (ctx) => ({ items: await studio.planning.listContent(ctx.brand(), ctx.query.state) }),

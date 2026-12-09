@@ -349,7 +349,7 @@
       },
       "cost_model": "free_quota",
       "fallback_fa": "مسیر مستقیم پس از اثبات، یا بستهٔ دستی",
-      "uncertainty_fa": "مسیر اختیاری است و مالک اصراری به آن ندارد. سهمیهٔ رایگان دو حساب متصل برای کل مالک است، نه هر برند.",
+      "uncertainty_fa": "مالک مسیر Zernio را برای اتصال صریح انتخاب کرده است (ADR-035). فهرست حساب اثبات انتشار نیست. سهمیهٔ رایگان دو حساب برای کل مالک است.",
       "milestone": "M5",
       "next_review": "2026-12-11"
     },
@@ -1194,9 +1194,42 @@
       },
       "cost_model": "free_quota",
       "fallback_fa": "مسیر مستقیم یا دستی",
-      "uncertainty_fa": "شروع رایگان برای دو حساب متصل؛ چهار برند لزوماً در سهمیه جا نمی‌گیرند و خدمات متری جدا کنترل می‌شوند. همهٔ عملیات باید از Policy و Billing استودیو بگذرد.",
+      "uncertainty_fa": "شروع رایگان برای دو حساب متصل (بررسی قیمت 2026-12-09)؛ حساب سوم نیاز به روش پرداخت دارد و ساخته نمی‌شود. همهٔ عملیات از Policy و Billing استودیو می‌گذرد. کلید محیطی مجوز همهٔ برندها نیست.",
       "milestone": "M5",
       "next_review": "2026-12-11"
+    },
+    {
+      "provider": "zernio",
+      "route": "zernio",
+      "action": "media_upload",
+      "title_fa": "آپلود موقت رسانه به ذخیرهٔ Zernio",
+      "status": "needs_access",
+      "reason_code": "ACCOUNT_NOT_MAPPED",
+      "doc_evidence": {
+        "supported": "yes",
+        "source_ids": [
+          "S23"
+        ],
+        "urls": [
+          "https://docs.zernio.com/guides/media-uploads",
+          "https://docs.zernio.com/media/get-media-presigned-url"
+        ],
+        "checked_at": "2026-12-09",
+        "checked_by": "builder",
+        "api_version": "v1"
+      },
+      "account_evidence": {
+        "verified": false,
+        "test_result": "not_run",
+        "tested_at": null,
+        "account_type": null,
+        "scopes": []
+      },
+      "cost_model": "free_quota",
+      "fallback_fa": "بستهٔ ZIP دستی بدون آپلود به زرنیو",
+      "uncertainty_fa": "آپلود presign روی حساب نگاشته‌شده در اتصال استودیو است نه اتصال حساب سوم. آزمون mock گواه آپلود زنده نیست. انتشار پست جدا و unverified می‌ماند.",
+      "milestone": "M5",
+      "next_review": "2027-01-09"
     },
     {
       "provider": "postiz",

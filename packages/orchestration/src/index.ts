@@ -4,6 +4,7 @@ import { ConnectorRegistry } from '@studio/connectors';
 import { createCmsConnector } from '@studio/connector-cms';
 import { createFakeConnector, FakeProviderState } from '@studio/connector-fake';
 import { createTelegramApi, type TelegramFetch } from '@studio/connector-telegram';
+import { createZernioConnector, type ZernioFetch } from '@studio/connector-zernio';
 import { StudioError, type IndustryPack, type IndustryPackSummary } from '@studio/contracts';
 import { join } from 'node:path';
 import { Database } from '@studio/data';
@@ -22,6 +23,8 @@ import { createRunService } from './runs.ts';
 import { createSampleDataService } from './sample-data.ts';
 import { createTelegramService } from './telegram.ts';
 import { createVisualService } from './visuals.ts';
+import { createZernioMediaService } from './zernio-media.ts';
+import { createZernioPublishService } from './zernio-publish.ts';
 
 export type { Access, AuthenticatedSession, IssuedSession } from './auth.ts';
 export type { AssetFile } from './assets.ts';
@@ -44,20 +47,24 @@ export function createStudio(deps: StudioDeps, options: { faults?: ExecutionFaul
   const auth = createAuthService(deps);
   const brands = createBrandService(deps);
   const connections = createConnectionService(deps);
-  const execution = createExecutionService(deps, brands, connections, options.faults);
+  const assets = createAssetService(deps, brands);
+  const zernioMedia = createZernioMediaService(deps, connections, assets);
+  const execution = createExecutionService(deps, brands, connections, options.faults, { zernioMedia });
   const planning = createPlanningService(deps, brands, { onRevision: execution.invalidateForRevision });
   const visuals = createVisualService(deps, brands, { onRevision: execution.invalidateForRevision });
   const runs = createRunService(deps, brands, connections, visuals);
   const reports = createReportService(deps, brands);
   const sampleData = createSampleDataService(deps, brands, connections);
   const brandImport = createBrandImportService(deps, brands);
-  const assets = createAssetService(deps, brands);
   const telegram = createTelegramService(deps, deps.telegramApi, { brands, execution });
+  const zernioPublish = createZernioPublishService(deps, brands, connections, zernioMedia);
 
   return {
     deps,
     auth,
     assets,
+    zernioMedia,
+    zernioPublish,
     telegram,
     brands,
     brandImport,
@@ -104,6 +111,9 @@ export interface StudioOptions {
   /** فقط آزمون: fetch و origin Bot API تلگرام (گواه ربات زنده نیست). */
   telegramFetch?: TelegramFetch;
   telegramApiOrigin?: string;
+  /** فقط آزمون: fetch زرنیو (گواه انتشار زنده نیست). بدون آن در آزمون تماس شبکه نباید رخ دهد. */
+  zernioFetch?: ZernioFetch;
+  zernioEnv?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -128,6 +138,12 @@ export function createStudioFromConfig(options: StudioOptions): Studio {
   connectors.register(createFakeConnector(options.fakeState ?? new FakeProviderState()));
   // CMS اختصاصی: adapter اجرایی است ولی بدون آزمون حساب verified نیست (mock در آزمون‌ها گواه زنده نیست).
   connectors.register(createCmsConnector());
+  connectors.register(
+    createZernioConnector({
+      fetch: options.zernioFetch,
+      ...(options.zernioEnv ? { env: options.zernioEnv } : {}),
+    }),
+  );
   return createStudio({
     db: new Database(options.databaseUrl, { applicationName: options.applicationName ?? 'studio-api' }),
     vault: createVault(options.masterKey ?? loadMasterKey(config.home)),
