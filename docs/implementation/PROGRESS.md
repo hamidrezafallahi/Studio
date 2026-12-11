@@ -84,3 +84,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2A — 2026-12-11
 - **in_progress** — [T04-BACKUP-RESTORE.md](T04-BACKUP-RESTORE.md). Branch from master 00731ea. Manifest helper and focused synthetic tests; CI pending. Actual backup, encryption, retention, isolated restore and DB-backed Vault/job safety not implemented or tested. No T05 or production changes.
+
+
+### T04.2B.1 — 2026-12-11
+- T04.2A passed: [run 48801969572](https://github.com/hamidrezafallahi/Studio/actions/runs/48801969572), commit 8cfe49a. **in_progress** T04.2B: age streaming bundle writer, local staging capture guard and focused tests added. New CI pending; actual Docker capture, encryption acceptance, retention approval and restore pending. No worker/network/T05 changes.

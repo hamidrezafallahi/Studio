@@ -51,3 +51,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ## T04.2 backup/restore (in progress)
 See [T04.2 plan and gates](../../docs/implementation/T04-BACKUP-RESTORE.md). `scripts/backup-manifest.mjs` is an internal integrity helper, **not** a runnable backup/restore command. Do not create real plaintext backup artifacts with this slice. Focused synthetic tests: `node --test infra/docker/scripts/backup-manifest.test.mjs`. Actual encrypted backups and disposable restore not yet available; never remove existing volumes or regenerate the master key.
+
+
+### T04.2B.1 encrypted staging capture — experimental, not owner-run yet
+`node infra/docker/scripts/backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT SOURCE_COMMIT --maintenance-confirmed` requires an existing private backup directory outside repo/secrets, native age CLI and local Docker. Recipient is public; do not pass identity or Vault master key. The script does not stop or restart containers; clean exclusive maintenance is a prerequisite. It refuses running writers and other DB sessions. Output only contains encrypted payloads, encrypted manifest and completion marker. Do not run against existing owner data until disposable integration passes. Never use incomplete output or activate worker in a restore. See [T04.2 plan](../../docs/implementation/T04-BACKUP-RESTORE.md).

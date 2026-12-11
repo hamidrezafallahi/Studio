@@ -1,0 +1,114 @@
+// Local, explicitly quiesced T04 staging source only. Never stops or starts services.
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { childExit, writeEncryptedBackup } from './backup-encrypted.mjs';
+
+const exec = promisify(execFile);
+const allowed = /^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/;
+const sha = /^[a-f0-9]{40}$/;
+const image = /^sha256:[a-f0-9]{64}$/;
+async function docker(args) {
+  try {
+    return (await exec('docker', args, { maxBuffer: 1024 * 1024, timeout: 30000, windowsHide: true })).stdout.trim();
+  } catch { throw new Error('Docker inspection or PostgreSQL query failed'); }
+}
+function streamDocker(args) {
+  const p = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  return { stream: p.stdout, done: childExit(p, 'backup capture'), cancel: () => p.kill() };
+}
+function inside(parent, child) {
+  const p = relative(parent, child);
+  return p === '' || (!isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep));
+}
+async function localDocker() {
+  if (process.env.DOCKER_HOST || process.env.DOCKER_CONTEXT) throw new Error('Explicit Docker host/context overrides are not allowed');
+  const endpoint = JSON.parse(await docker(['context','inspect','--format','{{json .Endpoints.docker.Host}}']));
+  if (typeof endpoint !== 'string' || !/^(?:unix:\/\/|npipe:\/\/)/.test(endpoint)) throw new Error('Local Docker endpoint required');
+}
+const inspectFormat = '{"id":{{json .Id}},"image":{{json .Image}},"status":{{json .State.Status}},"exit":{{json .State.ExitCode}},"oom":{{json .State.OOMKilled}},"mounts":{{json .Mounts}},"service":{{json (index .Config.Labels "com.docker.compose.service")}}}';
+async function inspectProject(project) {
+  const ids = (await docker(['ps','-aq','--no-trunc','--filter','label=com.docker.compose.project='+project])).split(/\s+/).filter(Boolean);
+  if (!ids.length || ids.some(id => !/^[a-f0-9]{64}$/.test(id))) throw new Error('Source project not found');
+  const all = await Promise.all(ids.map(async id => JSON.parse(await docker(['inspect','--format',inspectFormat,id]))));
+  const service = name => {
+    const matches = all.filter(c => c.service === name);
+    if (matches.length !== 1) throw new Error('Expected exactly one ' + name + ' container');
+    return matches[0];
+  };
+  const pg = service('postgres'), api = service('api'), worker = service('worker');
+  if (pg.status !== 'running' || !image.test(pg.image) || !image.test(api.image)) throw new Error('Invalid source services');
+  for (const c of all) {
+    if (c.id === pg.id) continue;
+    if (!['exited','created'].includes(c.status) || (c.status === 'exited' && (c.exit !== 0 || c.oom)))
+      throw new Error('Source writers must be stopped cleanly');
+  }
+  if (api.status !== 'exited' || worker.status !== 'exited') throw new Error('API and worker require clean shutdown evidence');
+  const assets = api.mounts.filter(m => m.Type === 'volume' && m.Destination === '/var/lib/studio/assets');
+  if (assets.length !== 1 || assets[0].Name !== project + '_assets'
+    || !worker.mounts.some(m => m.Type === 'volume' && m.Name === assets[0].Name && m.Destination === '/var/lib/studio/assets'))
+    throw new Error('Expected shared Compose assets volume');
+  const volume = assets[0].Name;
+  if (await docker(['volume','inspect','--format','{{index .Labels "com.docker.compose.project"}}',volume]) !== project)
+    throw new Error('Unexpected assets volume ownership');
+  if (await docker(['ps','-q','--filter','volume='+volume])) throw new Error('Assets volume still mounted by a running container');
+  return { pg: pg.id, api: api.id, worker: worker.id, runtime_image_id: api.image, postgres_image_id: pg.image, volume };
+}
+async function query(pg, sql) {
+  return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-At','-v','ON_ERROR_STOP=1','-c',sql]);
+}
+async function snapshot(project) {
+  const s = await inspectProject(project);
+  if (await query(s.pg, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()") !== '0')
+    throw new Error('Database has other sessions; exclusive maintenance required');
+  const version = Number(await query(s.pg, 'SHOW server_version_num'));
+  if (!Number.isInteger(version) || Math.floor(version/10000) !== 18) throw new Error('PostgreSQL 18 required');
+  const migrations = JSON.parse(await query(s.pg, "SELECT coalesce(json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version),'[]'::json) FROM schema_migrations"));
+  if (!Array.isArray(migrations) || migrations.length === 0 || migrations.some((m,i) =>
+    m.version !== String(i+1).padStart(4,'0') || typeof m.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(m.checksum)))
+    throw new Error('Unexpected migration history');
+  return { ...s, postgres_version_num: version, migrations };
+}
+export async function backupStaging({ project, root, recipient, sourceCommit }) {
+  if (!allowed.test(project) || !sha.test(sourceCommit)) throw new Error('Explicit staging project and source commit required');
+  const parent = await realpath(root);
+  const repo = await realpath(fileURLToPath(new URL('../../../', import.meta.url)));
+  if (inside(repo,parent)) throw new Error('Backup directory must be outside repository');
+  if (process.env.STUDIO_SECRETS_DIR) {
+    const secrets = await realpath(process.env.STUDIO_SECRETS_DIR);
+    if (inside(secrets,parent) || inside(parent,secrets)) throw new Error('Backup and secret directories must be separate');
+  }
+  await localDocker();
+  const initial = await snapshot(project);
+  const verifyQuiescence = async () => {
+    if (JSON.stringify(await snapshot(project)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
+  };
+  const metadata = { created_at: new Date().toISOString(), source_commit: sourceCommit,
+    schema_version: initial.migrations.at(-1).version, postgres_major: 18, consistency: 'quiesced' };
+  const capture = { runtime_image_id: initial.runtime_image_id, postgres_image_id: initial.postgres_image_id,
+    postgres_version_num: initial.postgres_version_num, migrations: initial.migrations,
+    source_project: project, source_commit_provenance: 'operator_declared' };
+  const source = async name => {
+    await verifyQuiescence();
+    if (name === 'database.dump') return streamDocker(['exec','--user','postgres',initial.pg,
+      'pg_dump','-w','-U','postgres','-d','studio','--format=custom']);
+    if (name !== 'assets.tar') throw new Error('Unsupported payload');
+    return streamDocker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
+      '--security-opt','no-new-privileges','--user','1000:1000','--mount',
+      'type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy',
+      '--entrypoint','/bin/sh',initial.runtime_image_id,'-ec',
+      'cd /assets; test -z "$(find . ! -type f ! -type d -print -quit)"; test -z "$(find . -type f -links +1 -print -quit)"; exec tar --format=ustar -cf - .']);
+  };
+  return writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence });
+}
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const [project, root, recipient, sourceCommit, confirmation, ...extra] = process.argv.slice(2);
+  try {
+    if (extra.length || confirmation !== '--maintenance-confirmed' || !root || !recipient)
+      throw new Error('Usage: backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT SOURCE_COMMIT --maintenance-confirmed');
+    const dir = await backupStaging({ project, root, recipient, sourceCommit });
+    console.log('Encrypted backup completed: ' + dir);
+  } catch (e) { console.error(e.message); process.exitCode = 1; }
+}

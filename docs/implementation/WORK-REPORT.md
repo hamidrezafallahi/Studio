@@ -479,3 +479,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial. Base 00731ea, branch `infra/t04.2-backup-restore`; commit is the Git revision containing this entry. Draft PR to be opened; no merge.
 - **مانع:** actual PostgreSQL/assets capture, encryption/key custody, retention and isolated restore not yet implemented; no Docker evidence.
 - **برش بعدی:** focused CI then T04.2B guarded backup workflow, no T05 branch or production changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2B.1
+- **هدف:** encrypted streaming backup and staging-only quiescence checks.
+- **فایل‌ها:** `infra/docker/scripts/backup-encrypted.mjs`, `backup-staging.mjs`, `backup-encrypted.test.mjs`, `.github/workflows/t04-backup.yml`, append-only docs.
+- **آزمون:** previous CI 48801969572 success at 8cfe49a verified; new Node 26.4 + age synthetic tests pending. No Docker/age available in chat sandbox; no real dump/restore run here.
+- **نتیجه:** partial / in_progress. Branch infra/t04.2-backup-restore, draft PR #5. Commit is revision containing this entry. No merges or source service mutations.
+- **مانع:** exclusive maintenance requires operator coordination, sender authenticity/provenance and power-loss/Windows ACL review; actual PG18/assets capture and restore, key escrow and retention approval still pending.
+- **بعدی:** check focused CI then disposable capture integration and isolated restore; worker/Telegram disabled, no T05 changes.
