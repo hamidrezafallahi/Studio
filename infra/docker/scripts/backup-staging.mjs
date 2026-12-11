@@ -8,7 +8,7 @@ import { childExit, writeEncryptedBackup } from './backup-encrypted.mjs';
 import { payloadVerifier } from './backup-payload.mjs';
 import { privateRoot } from './backup-private-root.mjs';
 import { approvedRecipient, inventoryCandidate } from './backup-trust.mjs';
-import { abortDeadline, MAX_PAYLOAD, requireCapacity } from './backup-limits.mjs';
+import { abortDeadline, MAX_PAYLOAD, requireCapacity, parseBytes } from './backup-limits.mjs';
 import { startFence, TABLES_SQL } from './backup-fence.mjs';
 import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
 import { randomBytes } from 'node:crypto';
@@ -109,9 +109,11 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
   const label='studio.capture.id='+helper;
   try{
-  const dbBytes=BigInt(await query(initial.pg,'SELECT pg_database_size(current_database())'));
+  const dbBytes=parseBytes(await query(initial.pg,'SELECT pg_database_size(current_database())'));
   if(dbBytes>MAX_PAYLOAD)throw new Error('Database exceeds reviewed staging capacity');
-  await requireCapacity(parent,dbBytes);
+  const assetEstimate=parseBytes((await docker(['run','--rm','--pull=never','--name',helper,'--label',label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','--mount','type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy','--entrypoint','/usr/bin/du',initial.runtime_image_id,'-sb','/assets'])).split(/\s+/)[0]);
+  if(assetEstimate>MAX_PAYLOAD)throw new Error('Assets exceed reviewed staging capacity');
+  await requireCapacity(parent,dbBytes+assetEstimate+128n*1024n**2n);
   const verifyQuiescence = async () => {
     signal.throwIfAborted();
     await fence.check();
@@ -123,7 +125,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     schema_version: initial.migrations.at(-1).version, postgres_major: 18, consistency: 'quiesced' };
   const capture = { runtime_image_id: initial.runtime_image_id, postgres_image_id: initial.postgres_image_id,
     postgres_version_num: initial.postgres_version_num, migrations: initial.migrations,
-    source_project: project, source_commit_provenance: 'operator_declared',recipient_sha256:recipientPin,custody_id:custodyId };
+    source_project: project, source_commit_provenance: 'operator_declared',recipient_sha256:recipientPin,custody_id:custodyId,database_bytes:dbBytes.toString() };
   let capturedAssets;
   const tarArgs=['run','--rm','--pull=never','--name',helper,'--label',label,'--network','none','--read-only','--cap-drop','ALL',
       '--security-opt','no-new-privileges','--user','1000:1000','--mount',

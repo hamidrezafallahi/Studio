@@ -10,7 +10,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { inventoryCandidate,digest } from './backup-trust.mjs';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
-import { restoreDisposable } from './backup-restore-disposable.mjs';
+import { startFence,TABLES_SQL } from './backup-fence.mjs';
+import { readRecoveryJournal } from './backup-recovery-journal.mjs';
+import { restoreDisposable,stopInterruptedRecovery } from './backup-restore-disposable.mjs';
 import { seedStudio, verifyStudio } from './backup-studio-fixture.integration.mjs';
 
 const docker = (args, options={}) => execFileSync('docker',
@@ -50,7 +52,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     docker(['create','--name',name,...label,...args]);
     owned.push(name);
   };
-  if(ci)docker(['pull','postgres:18']);
+  if(ci){docker(['pull','postgres:18']);console.log('CI postgres image: '+docker(['image','inspect','--format','{{json .RepoDigests}}','postgres:18'],{encoding:'utf8'}).trim());}
   else docker(['image','inspect','postgres:18']); // never pull during owner drill
   const existingVolumes=docker(['volume','ls','--format','{{.Name}}'],{encoding:'utf8'}).split(/\s+/);
   const existingNames=docker(['ps','-a','--format','{{.Names}}'],{encoding:'utf8'}).split(/\s+/);
@@ -110,6 +112,13 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   try{await assert.rejects(backupStaging(options),/Prepared transactions/);}
   finally{query(pg,"ROLLBACK PREPARED 't04_synthetic_prepared'");}
   assert.deepEqual(await readdir(out),[]);
+  const fence=await startFence(pg,JSON.parse(query(pg,TABLES_SQL)));
+  try{
+    assert.throws(()=>query(pg,"SET lock_timeout='500ms'; UPDATE workspaces SET name=name"));
+    await assert.rejects(startFence(pg,JSON.parse(query(pg,TABLES_SQL))),/Another maintenance fence/);
+    await fence.check();
+  }finally{await fence.close();}
+  assert.equal(query(pg,"SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"),'0');
   // Reject symlink inside the source asset volume, not merely the bundle payload.
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','ln -s fixture.txt /var/lib/studio/assets/link']);
   await assert.rejects(backupStaging(options));
@@ -169,6 +178,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal(restored.status,'quarantined');
   assert.equal(restored.verification,'RESTORE_VERIFIED');
   assert.equal(restored.assetIntegrity.referenced,1);
+  assert.equal((await readRecoveryJournal(workspaceRoot,restored.project)).state,'RESTORE_VERIFIED');
   assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname='studio_recovery_import'",'postgres'),'0');
   assert.notEqual(restored.assetsVolume,volume);
   await verifyStudio({docker,query,source:pg,restored,fixture});
@@ -193,10 +203,12 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     });
   }finally{query(pg,'DROP TABLE public.t04_privileged_owner_fixture');}
   assert.ok(rejected);
+  assert.equal((await readRecoveryJournal(workspaceRoot,rejected)).state,'QUARANTINED_FAILED');
   const failedIds=docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+rejected],{encoding:'utf8'}).trim().split(/\s+/).filter(Boolean);
   assert.equal(failedIds.length,1);
   assert.equal(docker(['inspect','--format','{{.State.Running}}',failedIds[0]],{encoding:'utf8'}).trim(),'false');
   assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',failedIds[0]],{encoding:'utf8'}).trim(),'none');
+  assert.equal((await stopInterruptedRecovery(workspaceRoot,rejected)).status,'QUARANTINED_STOPPED');
   if(ci){
     docker(['rm','-f',failedIds[0]]);
     for(const suffix of ['_pgdata','_assets']){
@@ -205,4 +217,28 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
         docker(['volume','rm',volume]);
     }
   }else console.log('Failed synthetic recovery namespace retained: '+rejected);
+  // A non-superuser dump may still weaken RLS or ACL. Compare to trusted migration schema.
+  query(pg,'ALTER TABLE secret_vault DISABLE ROW LEVEL SECURITY; GRANT DELETE ON secret_vault TO studio_app');
+  let unsafeProject;
+  try{
+    const unsafe=await backupStaging(options);
+    await assert.rejects(restoreDisposable(await recoveryOptions(unsafe)),e=>{
+      const m=/Recovery failed; isolated namespace retained for inspection: (studio-t04-restore-[a-f0-9]{32})/.exec(e.message);
+      if(!m||!/schema\/ACL\/ownership\/RLS differs/.test(e.message))return false;
+      unsafeProject=m[1];return true;
+    });
+  }finally{query(pg,'ALTER TABLE secret_vault ENABLE ROW LEVEL SECURITY; REVOKE DELETE ON secret_vault FROM studio_app');}
+  assert.ok(unsafeProject);
+  assert.equal((await readRecoveryJournal(workspaceRoot,unsafeProject)).state,'QUARANTINED_FAILED');
+  const unsafeIds=docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+unsafeProject],{encoding:'utf8'}).trim().split(/\s+/).filter(Boolean);
+  assert.equal(unsafeIds.length,1);
+  assert.equal(docker(['inspect','--format','{{.State.Running}}',unsafeIds[0]],{encoding:'utf8'}).trim(),'false');
+  if(ci){
+    docker(['rm','-f',unsafeIds[0]]);
+    for(const suffix of ['_pgdata','_assets']){
+      const volume=unsafeProject+suffix;
+      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===unsafeProject)
+        docker(['volume','rm',volume]);
+    }
+  }else console.log('Unsafe synthetic recovery namespace retained: '+unsafeProject);
 });

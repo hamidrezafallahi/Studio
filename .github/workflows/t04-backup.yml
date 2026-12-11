@@ -5,6 +5,13 @@ on:
     paths:
       - 'infra/docker/scripts/backup-*.mjs'
       - '.github/workflows/t04-backup.yml'
+      - 'packages/data/migrations/**'
+      - 'packages/security/src/vault.ts'
+      - 'packages/media/src/store.ts'
+      - 'infra/docker/compose.yml'
+      - 'infra/docker/Dockerfile'
+      - 'infra/docker/scripts/bootstrap-db.mjs'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -12,20 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '26.4.0'
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
-      - run: age --version
-      - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs infra/docker/scripts/backup-verify.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age=1.2.1-1build1
+      - run: node --version && age --version && cat /etc/os-release
+      - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs infra/docker/scripts/backup-verify.test.mjs infra/docker/scripts/backup-remediation.test.mjs
   capture:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '26.4.0'
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age=1.2.1-1build1
       - run: node --test infra/docker/scripts/backup-capture.integration.mjs

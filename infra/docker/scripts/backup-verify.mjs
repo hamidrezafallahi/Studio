@@ -24,11 +24,11 @@ function validateEnvelope(e,expected){
   validateManifest(e.manifest);
   const m=e.manifest.metadata,c=e.capture;
   if(m.source_commit!==expected.sourceCommit||m.schema_version!==expected.schemaVersion)throw new Error('Unexpected backup revision or schema');
-  if(!exact(c,['runtime_image_id','postgres_image_id','postgres_version_num','migrations','source_project','source_commit_provenance','recipient_sha256','custody_id'])
+  if(!exact(c,['runtime_image_id','postgres_image_id','postgres_version_num','migrations','source_project','source_commit_provenance','recipient_sha256','custody_id','database_bytes'])
     ||!/^sha256:[a-f0-9]{64}$/.test(c.runtime_image_id)||!/^sha256:[a-f0-9]{64}$/.test(c.postgres_image_id)
     ||!Number.isInteger(c.postgres_version_num)||Math.floor(c.postgres_version_num/10000)!==18
     ||!/^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/.test(c.source_project)
-    ||c.source_commit_provenance!=='operator_declared'||c.recipient_sha256!==expected.recipientPin||c.custody_id!==expected.custodyId
+    ||c.source_commit_provenance!=='operator_declared'||c.recipient_sha256!==expected.recipientPin||c.custody_id!==expected.custodyId||typeof c.database_bytes!=='string'||!/^[1-9][0-9]{0,19}$/.test(c.database_bytes)||BigInt(c.database_bytes)>MAX_PAYLOAD
     ||!Array.isArray(c.migrations)||!c.migrations.length||c.migrations.some((x,i)=>!exact(x,['version','checksum'])
       ||x.version!==String(i+1).padStart(4,'0')||typeof x.checksum!=='string'||!hex.test(x.checksum))
     ||c.migrations.at(-1).version!==m.schema_version)throw new Error('Invalid backup provenance');

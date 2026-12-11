@@ -14,3 +14,17 @@ export async function requireCapacity(path,needed){
 export function abortDeadline(signal,ms=STREAM_TIMEOUT){
   return signal?AbortSignal.any([signal,AbortSignal.timeout(ms)]):AbortSignal.timeout(ms);
 }
+
+export function parseBytes(value){
+  if(typeof value!=='string'||!/^[0-9]{1,20}$/.test(value))throw new Error('Invalid capacity measurement');
+  return BigInt(value);
+}
+export function checkFreeBytes(free,needed){
+  if(typeof free!=='bigint'||typeof needed!=='bigint'||needed<0n||free<needed+RESERVE)throw new Error('Insufficient recovery volume capacity');
+}
+export function recoveryRequired(databaseBytes,archiveBytes){
+  const db=parseBytes(databaseBytes),assets=parseBytes(archiveBytes);
+  checkSize(db);checkSize(assets);
+  // Conservative temporary space for restore/index work and archive extraction.
+  return 2n*(db+assets);
+}

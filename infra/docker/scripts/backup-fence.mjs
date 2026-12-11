@@ -42,12 +42,12 @@ export async function startFence(pg,tables,signal){
   try{
     const first=await send("BEGIN ISOLATION LEVEL REPEATABLE READ; SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='20s'; SET LOCAL idle_in_transaction_session_timeout='16min'; LOCK TABLE "+tables.join(',')+" IN SHARE MODE NOWAIT; SELECT pg_try_advisory_xact_lock(hashtext('studio_t04_backup'));");
     if(first!=='t')throw new Error('Another maintenance fence is active');
-    const result=await send("SELECT pg_backend_pid()::text||':'||pg_export_snapshot()");
+    const result=await send("SELECT pg_backend_pid()::text||':'||pg_export_snapshot();");
     const match=/^([1-9][0-9]*):([0-9A-Fa-f-]+)$/.exec(result);
     if(!match)throw new Error('Invalid exported snapshot');
     const pid=match[1],snapshot=match[2];
     return {pid,snapshot,close,async check(){
-      const value=await send("SELECT pg_backend_pid()::text");
+      const value=await send("SELECT pg_backend_pid()::text;");
       if(value!==pid)throw new Error('Maintenance fence session changed');
     }};
   }catch(e){await close();throw e;}
