@@ -506,3 +506,5 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial; PR #5 draft; commit is revision containing this entry. No master/production/T05 writes.
 - **مانع:** actual restore, DB-backed Vault/job safety, trusted inventory/key custody/owner-side acceptance pending.
 - **بعدی:** verify C.1 CI then C.2 isolated restoration, no app execution.
+
+- C.1 follow-up: source review corrected standard USTAR NUL+space octal checksum parsing; focused CI to verify new head. No other changes.

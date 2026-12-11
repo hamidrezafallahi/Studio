@@ -1,9 +1,9 @@
 // Restricted USTAR validator for Studio asset archives. No extraction occurs here.
 const ZERO = Buffer.alloc(512);
 function octal(bytes) {
-  const s = bytes.toString('ascii').replace(/\0+$/,'').trim();
-  if (!/^[0-7]+$/.test(s)) throw new Error('Invalid USTAR number');
-  return BigInt('0o'+s);
+  const match = /^ *([0-7]+)[\0 ]*$/.exec(bytes.toString('ascii'));
+  if (!match) throw new Error('Invalid USTAR number');
+  return BigInt('0o'+match[1]);
 }
 function field(bytes) {
   const end = bytes.indexOf(0);
