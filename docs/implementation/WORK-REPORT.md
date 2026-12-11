@@ -418,3 +418,11 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **شواهد:** طرح T04 با baseline commit و gateهای صریح.
 - **مانع:** محیط Linux مالک/دامنه/namespace/backup مقصد مشخص نشده؛ T03 هنوز آزموده و کامل نیست؛ سازگاری Chromium sandbox و image tags نیازمند تست واقعی است.
 - **برش بعدی:** T04.1 Dockerfile/Compose و bootstrap/migration/secret adapter مستقل، بعد از review طراحی. مستندات مشترک در rebase با T03 حفظ و تلفیق شوند.
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.1 Docker foundation
+- **هدف:** first isolated Docker staging, no provider changes.
+- **فایل‌ها:** .dockerignore, infra/docker/Dockerfile, compose.yml, scripts (entrypoint, bootstrap, migrate, init-secrets), README, apps/dashboard/next.config.ts, T04 plan, PROGRESS and this report.
+- **آزمون:** Docker not installed in agent environment; git ls-remote failed DNS. No build, typecheck or smoke performed. Static review only; verified official Node tag and PG18 volume documentation.
+- **نتیجه:** partial / untested. No live calls, deployment, publish or spend. Two images as design PR; provider egress blocked in staging. No changes to SQL or provider contracts.
+- **مانع:** Linux build and real Chromium sandbox, dependency closure, role/migration, secret permissions, asset persistence, worker heartbeat, HTTPS, backup/restore and CI still need evidence.
+- **بعدی:** fresh disposable Compose build, ps/logs and smoke; fix defects before merge. No real owner data.

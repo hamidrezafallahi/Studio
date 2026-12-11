@@ -1,0 +1,26 @@
+# T04.1 — Fresh Docker staging (not production)
+Linux Docker Engine + Compose v2 recommended; Docker Desktop Linux containers may be tested. No existing data import, public network ingress, provider keys, paid calls or real posts. API and worker have internal-only networks. Dashboard is loopback-only. Do not use a production database. Full provider egress is intentionally disabled until the security/integration gate.
+
+From repository root, create a NEW secret directory outside the checkout; parent must exist. On Linux:
+```sh
+export STUDIO_SECRETS_DIR="$HOME/studio-t04-secrets"
+node infra/docker/scripts/init-secrets.mjs "$STUDIO_SECRETS_DIR"
+docker compose -f infra/docker/compose.yml config --quiet
+docker compose -f infra/docker/compose.yml build
+docker compose -f infra/docker/compose.yml up -d
+docker compose -f infra/docker/compose.yml ps -a
+```
+PowerShell (Node installed, Docker Desktop Linux containers):
+```powershell
+$env:STUDIO_SECRETS_DIR = Join-Path $HOME 'studio-t04-secrets'
+node infra/docker/scripts/init-secrets.mjs $env:STUDIO_SECRETS_DIR
+docker compose -f infra/docker/compose.yml config --quiet
+docker compose -f infra/docker/compose.yml build
+docker compose -f infra/docker/compose.yml up -d
+docker compose -f infra/docker/compose.yml ps -a
+```
+Run secret creation only once. POSIX private directory mode 0700 with read-only files 0444 permits different container UIDs via individual secret mounts; verify host permissions/Windows ACL and do not share the directory. Compose file secrets are bind mounts, not encrypted storage. Keep master_key safe; no real secret in chat/logs/git. If using a remote Docker context, do not assume the host secret path is available.
+
+Open http://localhost:4300 (use that exact hostname for Origin). Create disposable owner and brand only. For a port conflict set STUDIO_DASHBOARD_PORT=4301 before startup. Check migration rerun with `docker compose -f infra/docker/compose.yml run --rm migrate` (expect zero applied on second run); confirm API/worker logs without secrets. Inspect readiness using `docker compose -f infra/docker/compose.yml exec api node -e "fetch('http://127.0.0.1:4310/readyz').then(async r=>{console.log(r.status);if(!r.ok)process.exitCode=1})"`. Stop with `docker compose -f infra/docker/compose.yml down` (no -v). Never use down -v for an existing installation. For persistence acceptance create disposable data before down/up and verify afterward.
+
+Both targets share the source and Node/pnpm versions; Next standalone has monorepo tracing root. Runtime keeps pnpm workspace layout and production deps (including root embedded-postgres package for now; never starts it). Further dependency pruning, digest pinning, Chromium sandbox/FFmpeg real rendering, worker heartbeat, schema-specific readiness, logs, reverse proxy, backups, CI/publish and upgrade procedures remain open. No privileged container or --no-sandbox added. Do not deploy to production or publish images until validation/license review. References: https://hub.docker.com/_/node ; https://hub.docker.com/_/postgres ; https://docs.docker.com/compose/how-tos/use-secrets/ ; https://docs.docker.com/compose/how-tos/startup-order/ ; https://nextjs.org/docs/app/api-reference/config/next-config-js/output .

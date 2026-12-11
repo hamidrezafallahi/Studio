@@ -49,3 +49,6 @@
 
 ## T04 Linux/Docker deployment (2026-12-11)
 - **in_progress — design proposed only**; see [T04-DOCKER-DEPLOYMENT.md](T04-DOCKER-DEPLOYMENT.md). Baseline master 6f762ea; no Docker build, Linux smoke, migration, image publication or live call yet. Advances deployment portions of M8 without marking M8 complete. Independent infra first, final local/Codex/provider validation after T03. Next: T04.1 implementation on independent branch; no production promotion without tests and owner approval.
+
+## T04.1 Docker foundation (2026-12-11)
+- **in_progress / untested** — initial two-image Dockerfile, Compose fresh staging, role bootstrap, one-shot migration, external secret files, shared asset volume, API health check and standalone dashboard. See [T04 design](T04-DOCKER-DEPLOYMENT.md) and [staging instructions](../../infra/docker/README.md). No Docker available in agent environment; no Linux build or smoke evidence. M8 remains open; T03 unchanged. Next: isolated build and smoke, fix failures before merge.
