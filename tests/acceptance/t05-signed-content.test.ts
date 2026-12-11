@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
 import { hashContentRevision } from '@studio/domain';
-import { articleApprovalMessage, CONTENT_PROTOCOL, type CmsFetch } from '@studio/connector-cms';
+import { articleApprovalMessage, CONTENT_PROTOCOL, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
