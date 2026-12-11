@@ -1,0 +1,274 @@
+import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
+import type { ConnectionHealth, ConnectorContext, ConnectorManifest, ConnectorPort,
+  ConnectorResult, DiscoveredCapability, ErrorCode, PublishInput, OperationQuery } from '@studio/contracts';
+import { StudioError } from '@studio/contracts';
+import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
+import type { CmsConnectorOptions } from './index.ts';
+import { pinnedHttps } from './v2-transport.ts';
+
+export const CONTENT_PROTOCOL = 'content-article-v2';
+const SCOPES = ['articles.read', 'articles.draft.write'] as const;
+const MAX_RESPONSE = 128 * 1024;
+type Row = Record<string, unknown>;
+const object = (value: unknown): Row | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : null;
+const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+
+function failValidation(): never { throw new StudioError('VALIDATION_FAILED'); }
+
+function result(status: ConnectorResult['status'], error_code: ErrorCode | null = null,
+  patch: Partial<ConnectorResult> = {}): ConnectorResult {
+  return { status, error_code, external_id: null, external_url: null, provider_request_id: null,
+    retry_after: null, cost_actual: null, evidence_ref: null, ...patch };
+}
+const unknown = () => result('unknown', 'UNKNOWN_OUTCOME');
+const failed = (code: ErrorCode) => result('failed', code);
+
+interface Site { origin: string; clientId: string }
+interface Probe { site: Site; label: string; draftConfigured: boolean; scopes: string[] }
+
+function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions): Site {
+  const config = ctx.connection.config;
+  if (config['protocol'] !== CONTENT_PROTOCOL || typeof config['base_url'] !== 'string' ||
+      typeof config['client_id'] !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(config['client_id']))
+    return failValidation();
+  // v2 endpoint paths are fixed by the reviewed contract, never user-overridden.
+  if (['inspect_path','draft_path','publish_path','status_path','token_url','token_path'].some(k => config[k] !== undefined))
+    return failValidation();
+  const url = assertPublicHttpsUrl(config['base_url']);
+  if (url.pathname !== '/' || url.search || url.hash || isIP(url.hostname.replace(/^\[|\]$/g, ''))) return failValidation();
+  if (isTestOnlyHostname(url.hostname) && !options.fetch) return failValidation();
+  const allowed = options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
+  if (!allowed.includes(url.origin)) return failValidation();
+  return { origin: url.origin, clientId: config['client_id'] };
+}
+
+class RemoteFailure extends Error {
+  constructor(readonly code: ErrorCode, readonly uncertain = false, readonly retryAfter: number | null = null) {
+    super(code); // never include body, URL, token or remote exception text
+  }
+}
+
+function statusError(response: Response, write: boolean, tokenExchange: boolean): RemoteFailure {
+  const status = response.status;
+  if (status === 429) {
+    const raw = Number(response.headers.get('retry-after'));
+    return new RemoteFailure('RATE_LIMITED', false, Number.isFinite(raw) && raw > 0 ? Math.min(3600, Math.ceil(raw)) : 30);
+  }
+  if (status >= 500 || (status >= 300 && status < 400))
+    return new RemoteFailure('PROVIDER_UNAVAILABLE', write);
+  if (status === 401 || (tokenExchange && [400, 403].includes(status))) return new RemoteFailure('AUTH_EXPIRED');
+  if (status === 403) return new RemoteFailure('POLICY_DENIED');
+  if (status === 404) return new RemoteFailure('NOT_FOUND');
+  if (status === 409) return new RemoteFailure('CONFLICT', write);
+  if ([400, 413, 415, 422].includes(status)) return new RemoteFailure('VALIDATION_FAILED');
+  return new RemoteFailure('UNKNOWN_OUTCOME', write);
+}
+
+function mapFailure(error: unknown): ConnectorResult {
+  if (error instanceof RemoteFailure)
+    return error.uncertain ? unknown() : result('failed', error.code, { retry_after: error.retryAfter });
+  if (error instanceof StudioError) return failed(error.code);
+  return unknown();
+}
+
+function strictKeys(value: Row, allowed: readonly string[]): boolean {
+  return Object.keys(value).every(k => allowed.includes(k));
+}
+
+const fields = { title: 200, intro: 1000, body: 60000, conclusion: 2000, excerpt: 160,
+  meta_description: 160, meta_keywords: 250 } as const;
+
+function locale(value: unknown): Row {
+  const row = object(value);
+  if (!row || !strictKeys(row, Object.keys(fields))) return failValidation();
+  for (const [name, max] of Object.entries(fields)) {
+    const v = row[name];
+    if (typeof v !== 'string' || v.length > max) return failValidation();
+  }
+  if (!String(row['title']).trim() || !String(row['body']).trim()) return failValidation();
+  // Preserve the approved source exactly. The site validates safe HTML and SEO;
+  // do not rewrite content or make an inferred translation after approval.
+  return row;
+}
+
+function draftBody(input: PublishInput): Row {
+  if (input.content.text.length > 256000 || !identifier(input.content.content_id) ||
+      !identifier(input.intent_id) || !hash(input.content.hash) ||
+      !Number.isSafeInteger(input.content.revision) || input.content.revision < 1 ||
+      input.content.media.length || input.prepared_media?.length || input.expected_media_count)
+    return failValidation();
+  let parsed: unknown;
+  try { parsed = JSON.parse(input.content.text); } catch { return failValidation(); }
+  const row = object(parsed);
+  if (!row || !strictKeys(row, ['slug','translations']) || typeof row['slug'] !== 'string' ||
+      row['slug'].length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row['slug'])) return failValidation();
+  const translations = object(row['translations']);
+  if (!translations || !strictKeys(translations, ['fa','en'])) return failValidation();
+  return {
+    protocol: CONTENT_PROTOCOL, status: 'draft', slug: row['slug'],
+    content_id: input.content.content_id, revision: input.content.revision,
+    intent_id: input.intent_id, content_hash: input.content.hash,
+    translations: { fa: locale(translations['fa']), en: translations['en'] == null ? null : locale(translations['en']) },
+  };
+}
+
+function draftKey(ctx: ConnectorContext, raw: string): string {
+  if (typeof raw !== 'string' || raw.length < 8 || raw.length > 128) return failValidation();
+  return 'draft-' + createHash('sha256').update(JSON.stringify([ctx.connection.id, raw])).digest('hex');
+}
+
+function draftReceipt(row: Row, site: Site, key: string, expected?: Row): ConnectorResult {
+  if (row['protocol'] !== CONTENT_PROTOCOL || row['status'] !== 'draft' ||
+      row['client_id'] !== site.clientId || row['draft_key'] !== key ||
+      typeof row['id'] !== 'string' || !/^[1-9][0-9]{0,9}$/.test(row['id']) ||
+      row['url'] !== null || row['publish_key'] !== null || row['published_at'] !== null ||
+      !hash(row['snapshot_hash']) || !hash(row['content_hash']) || !identifier(row['content_id']) ||
+      !identifier(row['intent_id']) || !Number.isSafeInteger(row['revision']) || Number(row['revision']) < 1)
+    return unknown();
+  if (expected && ['content_id','revision','intent_id','content_hash'].some(k => row[k] !== expected[k])) return unknown();
+  // This is a draft receipt, not a publication receipt. No public URL.
+  return result('succeeded', null, { external_id: row['id'],
+    cost_actual: { amount_minor: 0, currency: 'IRR' }, evidence_ref: 'cms://content-article-v2/draft/' + row['id'] });
+}
+
+export function createContentV2(manifest: ConnectorManifest, options: CmsConnectorOptions): ConnectorPort {
+  const transport = options.fetch ?? pinnedHttps;
+
+  async function wire(ctx: ConnectorContext, site: Site, path: string, init: RequestInit,
+    write = false, tokenExchange = false): Promise<Row> {
+    const signal = AbortSignal.timeout(10000);
+    try {
+      const response = await transport(site.origin + path, { ...init, redirect: 'error',
+        signal: ctx.signal ? AbortSignal.any([ctx.signal, signal]) : signal });
+      if (!response.ok) throw statusError(response, write, tokenExchange);
+      // pinnedHttps caps bytes before creating Response; this also caps injected responses.
+      const raw = await response.text();
+      if (Buffer.byteLength(raw) > MAX_RESPONSE) throw new RemoteFailure('UNKNOWN_OUTCOME', write);
+      let row: Row | null;
+      try { row = object(JSON.parse(raw)); } catch { throw new RemoteFailure('UNKNOWN_OUTCOME', write); }
+      if (!row) throw new RemoteFailure('UNKNOWN_OUTCOME', write);
+      return row;
+    } catch (error) {
+      if (error instanceof RemoteFailure) throw error;
+      throw new RemoteFailure('PROVIDER_UNAVAILABLE', write, write ? null : 60);
+    }
+  }
+
+  async function token(ctx: ConnectorContext, site: Site): Promise<string> {
+    const secret = await ctx.resolveSecret();
+    if (!secret) throw new RemoteFailure('AUTH_EXPIRED');
+    // Fresh token per operation: no stored access/refresh tokens, no cross-tenant cache.
+    const response = await wire(ctx, site, '/api/service-identity/token', {
+      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: site.clientId,
+        client_secret: secret, scope: SCOPES.join(' ') }).toString(),
+    }, false, true);
+    if (typeof response['access_token'] !== 'string' || !response['access_token'] ||
+        response['access_token'].length > 32768 || /[\s\x00-\x1f\x7f]/.test(response['access_token']) ||
+        typeof response['token_type'] !== 'string' || response['token_type'].toLowerCase() !== 'bearer' ||
+        !Number.isSafeInteger(response['expires_in']) || Number(response['expires_in']) < 1 ||
+        Number(response['expires_in']) > 300 || response['refresh_token'] !== undefined)
+      throw new RemoteFailure('AUTH_EXPIRED');
+    return response['access_token'];
+  }
+
+  function get(ctx: ConnectorContext, site: Site, path: string, access: string): Promise<Row> {
+    return wire(ctx, site, path, { method: 'GET', headers: { accept: 'application/json', authorization: 'Bearer ' + access } });
+  }
+
+  async function probe(ctx: ConnectorContext, site: Site, access: string): Promise<Probe> {
+    const me = await get(ctx, site, '/api/service-identity/me', access);
+    if (me['client_id'] !== site.clientId || me['audience'] !== 'luca-content-api' ||
+        !Array.isArray(me['scopes']) || !SCOPES.every(s => (me['scopes'] as unknown[]).includes(s)) ||
+        (me['scopes'] as unknown[]).some(s => !SCOPES.includes(s as typeof SCOPES[number])))
+      throw new RemoteFailure('AUTH_EXPIRED');
+    const health = await get(ctx, site, '/api/content/v2/health', access);
+    if (health['ok'] !== true || health['protocol'] !== CONTENT_PROTOCOL ||
+        !Array.isArray(health['scopes']) || !SCOPES.every(s => (health['scopes'] as unknown[]).includes(s)) ||
+        health['media_supported'] !== false || health['approval_mode'] !== 'site_admin')
+      throw new RemoteFailure('VALIDATION_FAILED');
+    return { site, label: typeof health['site_label'] === 'string' ? health['site_label'].slice(0,200) : new URL(site.origin).hostname,
+      draftConfigured: health['draft_configured'] === true, scopes: [...SCOPES] };
+  }
+
+  async function inspect(ctx: ConnectorContext): Promise<Probe> {
+    const site = readConfig(ctx, options);
+    return probe(ctx, site, await token(ctx, site));
+  }
+
+  return {
+    manifest,
+    async validateConnection(ctx): Promise<ConnectionHealth> {
+      const checked_at = ctx.now().toISOString();
+      try {
+        const p = await inspect(ctx);
+        return { ok: true, status: 'healthy', error_code: null, checked_at, account_label: p.label, expires_at: null };
+      } catch (error) {
+        const code = error instanceof StudioError ? error.code : error instanceof RemoteFailure ? error.code : 'PROVIDER_UNAVAILABLE';
+        return { ok: false, status: code === 'AUTH_EXPIRED' ? 'auth_expired' : code === 'VALIDATION_FAILED' ? 'not_configured'
+          : code === 'PROVIDER_UNAVAILABLE' ? 'unreachable' : 'degraded', error_code: code,
+          checked_at, account_label: null, expires_at: null };
+      }
+    },
+    async discoverCapabilities(ctx): Promise<DiscoveredCapability[]> {
+      let p: Probe | null = null;
+      try { p = await inspect(ctx); } catch { /* no evidence; fail closed */ }
+      return manifest.capabilities.map(c => {
+        const read = c.action === 'site_inspect' && p !== null;
+        return { action: c.action, status: read ? 'verified' : c.action === 'article_export' ? 'manual_only' : 'needs_access',
+          reason_code: read ? 'READ_PROBE_SUCCEEDED' : c.action === 'article_publish' ? 'DELEGATED_APPROVAL_NOT_READY'
+            : c.action === 'draft_write' ? (p?.draftConfigured ? 'DRAFT_INTENT_NOT_WIRED' : 'DRAFT_NOT_CONFIGURED')
+            : c.reason_code,
+          limits: {}, scopes: p?.scopes ?? [], evidence_url: null,
+          verified_at: read ? ctx.now().toISOString() : null, expires_at: null };
+      });
+    },
+    async prepareMedia(_ctx, input) {
+      return input.media.length ? { ok: false, provider_media_ids: [], items: [], error_code: 'UNSUPPORTED_CAPABILITY' }
+        : { ok: true, provider_media_ids: [], items: [], error_code: null };
+    },
+    async publish(ctx, input) {
+      // Only a draft_write action is supported by this transport. It is not yet exposed
+      // by the worker/guard. No article_publish, admin approval, or publish-on-create.
+      if (input.action !== 'draft_write') return failed('UNSUPPORTED_CAPABILITY');
+      try {
+        const site = readConfig(ctx, options);
+        if (input.target.channel !== 'website' || input.target.format !== 'article' ||
+            input.target.connection_id !== ctx.connection.id) return failed('VALIDATION_FAILED');
+        const body = draftBody(input), key = draftKey(ctx, input.idempotency_key);
+        const access = await token(ctx, site);
+        const p = await probe(ctx, site, access);
+        if (!p.draftConfigured) return failed('POLICY_DENIED');
+        const row = await wire(ctx, site, '/api/content/v2/articles', { method: 'POST',
+          headers: { accept: 'application/json', authorization: 'Bearer ' + access,
+            'content-type': 'application/json', 'idempotency-key': key },
+          body: JSON.stringify(body) }, true);
+        return draftReceipt(row, site, key, body);
+      } catch (error) { return mapFailure(error); }
+    },
+    async getOperationStatus(ctx, input: OperationQuery) {
+      if (input.action !== 'draft_write') return failed('UNSUPPORTED_CAPABILITY');
+      try {
+        const site = readConfig(ctx, options);
+        if (!input.idempotency_key) return failed('VALIDATION_FAILED');
+        const key = draftKey(ctx, input.idempotency_key);
+        const access = await token(ctx, site);
+        const row = await get(ctx, site, '/api/content/v2/operations/' + key, access);
+        const receipt = draftReceipt(row, site, key);
+        return input.external_id && receipt.external_id !== input.external_id ? unknown() : receipt;
+      } catch (error) {
+        // A 404 may race an in-flight commit. Never turn it into a blind resend.
+        if (error instanceof RemoteFailure && error.code === 'NOT_FOUND') return unknown();
+        return mapFailure(error);
+      }
+    },
+    async fetchMetrics(ctx) { return { source: 'cms', is_sample: false, fetched_at: ctx.now().toISOString(), points: [] }; },
+    async listConversations() { return { items: [], next_cursor: null }; },
+    async sendReply() { return failed('UNSUPPORTED_CAPABILITY'); },
+    // Local vault revoke is handled by the connection service. Remote operator revoke is separate.
+    async revoke() { return { revoked: true }; },
+  };
+}

@@ -11,6 +11,8 @@ import type {
   PublishInput,
 } from '@studio/contracts';
 import { StudioError } from '@studio/contracts';
+import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
+export { CONTENT_PROTOCOL } from './content-v2.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';
 
 /**
@@ -50,6 +52,8 @@ export type CmsFetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface CmsConnectorOptions {
   /** فقط آزمون: جایگزین fetch سراسری. گواه شبکهٔ واقعی نیست. */
   fetch?: CmsFetch;
+  /** Explicit operator allowlist; production defaults to STUDIO_CONTENT_V2_ORIGINS. */
+  allowedV2Origins?: readonly string[];
 }
 
 interface SiteConfig {
@@ -141,7 +145,7 @@ function asArticle(body: unknown): { id: string; url: string | null; status: str
   };
 }
 
-export function createCmsConnector(options: CmsConnectorOptions = {}): ConnectorPort {
+function createLegacyCmsConnector(options: CmsConnectorOptions = {}): ConnectorPort {
   const transport = options.fetch ?? (globalThis.fetch as CmsFetch);
 
   const request = async (
@@ -406,5 +410,45 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
     async revoke() {
       return { revoked: true };
     },
+  };
+}
+
+/** Explicit protocol selection. Existing v1 connections are not silently migrated. */
+export function createCmsConnector(options: CmsConnectorOptions = {}): ConnectorPort {
+  const legacy = createLegacyCmsConnector(options);
+  const v2 = createContentV2(cmsManifest, options);
+  function select(ctx: ConnectorContext): ConnectorPort {
+    const protocol = ctx.connection.config['protocol'];
+    if (protocol === CONTENT_PROTOCOL) return v2;
+    if (protocol === undefined || protocol === CMS_PROTOCOL) return legacy;
+    throw new StudioError('VALIDATION_FAILED', { message_fa: 'نسخهٔ قرارداد CMS پشتیبانی نمی‌شود.' });
+  }
+  return {
+    ...legacy,
+    async validateConnection(ctx) {
+      try { return await select(ctx).validateConnection(ctx); }
+      catch (error) {
+        if (!(error instanceof StudioError) || error.code !== 'VALIDATION_FAILED') throw error;
+        return { ok: false, status: 'not_configured', error_code: 'VALIDATION_FAILED',
+          checked_at: ctx.now().toISOString(), account_label: null, expires_at: null };
+      }
+    },
+    async discoverCapabilities(ctx) {
+      const protocol = ctx.connection.config['protocol'];
+      if (protocol !== undefined && protocol !== CMS_PROTOCOL && protocol !== CONTENT_PROTOCOL) {
+        return cmsManifest.capabilities.map(c => ({
+          action: c.action, status: 'unsupported', reason_code: 'UNSUPPORTED_PROTOCOL',
+          limits: {}, scopes: [], evidence_url: null, verified_at: null, expires_at: null,
+        }));
+      }
+      return select(ctx).discoverCapabilities(ctx);
+    },
+    prepareMedia: (ctx, input) => select(ctx).prepareMedia(ctx, input),
+    publish: (ctx, input) => select(ctx).publish(ctx, input),
+    getOperationStatus: (ctx, input) => select(ctx).getOperationStatus(ctx, input),
+    fetchMetrics: (ctx, input) => select(ctx).fetchMetrics(ctx, input),
+    listConversations: (ctx, input) => select(ctx).listConversations(ctx, input),
+    sendReply: (ctx, input) => select(ctx).sendReply(ctx, input),
+    revoke: (ctx) => select(ctx).revoke(ctx),
   };
 }
