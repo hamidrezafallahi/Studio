@@ -28,7 +28,7 @@ function boundedHttps(url: URL, init: RequestInit, connection: Pick<RequestOptio
   const body = typeof init.body === 'string' ? init.body : undefined;
   if (body !== undefined) headers['content-length'] = String(Buffer.byteLength(body));
   const req = request(url, {
-    method: init.method ?? 'GET', headers, agent: false, family: 4, autoSelectFamily: false,
+    method: init.method ?? 'GET', headers, agent: false, family: 4, // Explicit family disables autoSelectFamily; keep the pinned IPv4 lookup.
     rejectUnauthorized: true,
     signal: init.signal ?? undefined,
     ...connection,
