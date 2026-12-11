@@ -18,6 +18,11 @@ export T05_DIR="$(mktemp -d /tmp/studio-t05.XXXXXXXX)"
 export T05_PROJECT="studio-t05-$(openssl rand -hex 8)"
 export STUDIO_SECRETS_DIR="$T05_DIR/studio"
 node "$studio/infra/docker/scripts/init-secrets.mjs" "$STUDIO_SECRETS_DIR"
+# umask 077 masks requested 0444 to 0400. Individual read-only file mounts
+# must be readable by the image UID; the containing directories stay private.
+for f in db_admin db_app db_migrator master_key; do
+  chmod 0444 "$STUDIO_SECRETS_DIR/$f"
+done
 for f in luca_db_admin luca_content_db luca_identity_db luca_jwt luca_reader luca_seed luca_pfx_password; do
   openssl rand -hex 32 > "$T05_DIR/$f"
 done
@@ -61,6 +66,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Start only the fixed fresh synthetic services. No dashboard, worker or Telegram.
+# Verify only readability/format of mounted synthetic credentials under the
+# same non-root bootstrap image UID. Never print values or raw exceptions.
+"${compose[@]}" run --rm --no-deps --entrypoint node bootstrap -e '
+  const fs = require("node:fs");
+  for (const name of ["db_admin","db_app","db_migrator"]) {
+    try {
+      if (!/^[a-f0-9]{64}$/.test(fs.readFileSync("/run/secrets/" + name, "utf8").trim())) throw Error();
+    } catch { console.error("Studio bootstrap secret preflight failed: " + name); process.exit(1); }
+  }
+  console.log("Studio bootstrap secret mount readability PASS");
+'
 "${compose[@]}" up -d --no-build --wait --wait-timeout 300 api luca-api
 # Neither the build-only service nor the one-shot probe is a startup dependency.
 [[ -z "$("${compose[@]}" ps -aq luca-build probe)" ]]
