@@ -91,3 +91,6 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ## T05.ARCH.2 — MCP-first (2026-12-11)
 - **passed (architecture decision only)** — owner approved MCP-first, roadmap and acceptance gates in [T05-MCP-FIRST.md](T05-MCP-FIRST.md). Prior T05.2B-R baseline 5d55f04 CI 21/21, zero failed/skipped; not MCP evidence. Next T05.ARCH.2A on Luca; Studio T05.ARCH.2B after shared contract freeze; T05.2C follows cross-runtime CI. T04.2 parallel. No merge or deployment.
+
+
+- T05.ARCH.2B.1 **in_progress**: typed MCP profile, worker resource binding and fail-closed SDK seam committed; mock tests pending CI. SDK/lockfile, runtime composition, dashboard and real worker MCP acceptance remain. See [T05-MCP-CONNECTOR.md](T05-MCP-CONNECTOR.md).

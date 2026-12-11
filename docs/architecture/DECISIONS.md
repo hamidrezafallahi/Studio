@@ -79,3 +79,6 @@ ADR-038: explicit human approval plus per-client independent signature for the c
 
 ## T05.ARCH.2 — MCP-first (owner-approved, 2026-12-11)
 Decision T05-ADR-MCP-FIRST supersedes ADR-037 only for new T05 site article integration: use a reusable typed MCP client/profile, not a bespoke REST adapter for each new site. ADR-038 security and all ActionIntent gates remain binding. Preserve historical CMS v1 and Zernio. Retire Luca content REST only after equivalent MCP acceptance and consumer audit. See [T05-MCP-FIRST](../implementation/T05-MCP-FIRST.md). Implementation not started; no dependency or deployment changes.
+
+
+T05.ARCH.2B.1: explicit MCP profile uses the same durable CMS article path and typed SDK seam, with resource-bound signing and intent hash; SDK composition remains disabled until approved dependency/lockfile and tests. No arbitrary tools or REST fallback. See [T05-MCP-CONNECTOR](../implementation/T05-MCP-CONNECTOR.md).

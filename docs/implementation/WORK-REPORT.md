@@ -490,3 +490,7 @@ Reviewed signed approval and reconciliation source; v2 write 404/429 now unknown
 
 ### T05.ARCH.2 — owner-approved MCP-first direction (2026-12-11)
 Agent: ChatGPT via GitHub connector, architecture documentation only. Baseline 5d55f04; companion Luca fb4a044. Read AGENTS, CLAUDE, implementation README, T05 docs, decisions/progress and work-report context. Files: T05-MCP-FIRST.md, T05-STUDIO-CONTENT.md, DECISIONS.md, PROGRESS.md, this report. Prior CI 48803669377 passed 20 CMS + 1 PostgreSQL worker test, typecheck/contracts; no new runtime tests for docs-only slice. Actual SDK compatibility, real MCP C#/TS wire, independent review, staging, controlled egress/key mounts and REST retirement all pending. T04.2 branch untouched. Next: Luca contract and protected MCP implementation (A), then Studio typed connector (B). Both PR #4 remain draft.
+
+
+### T05.ARCH.2B.1 (2026-12-11)
+ChatGPT via GitHub connector, Studio baseline c30a3ac; companion Luca ee1b918 CI 73/73. Added typed MCP session seam, fixed metadata/resource, OAuth scope/identity envelope checks, signed resource and intent binding, strict transport boundary, mock tests and scoped CI. No SDK or lockfile change: local Node22.16/pnpm absent/npm DNS EAI_AGAIN, latest v2.5.0 below 7-day release age; review eligible SDK version and actual lockfile before runtime composition. Runtime factory absent, profile fails closed, no dashboard exposure. No real network or publication, Docker or T04.2 changes. CI pending. Next ARCH.2B.2 SDK/runtime/UI + PostgreSQL worker acceptance; ARCH.2C cross-runtime.
