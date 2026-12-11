@@ -56,7 +56,7 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
       if (!drafts.has(key)) drafts.set(key, { id: String(drafts.size + 1), client_id: clientId,
         protocol: CONTENT_PROTOCOL, status: 'draft', draft_key: key, publish_key: null, published_at: null,
         url: null, content_id: body.content_id, revision: body.revision, intent_id: body.intent_id,
-        content_hash: body.content_hash, snapshot_hash: 'b'.repeat(64), draft_version: '12345678901234567' });
+        content_hash: body.content_hash, snapshot_hash: 'b'.repeat(64), draft_version: '12345678901234567', slug: body.slug });
       await beforeDraftResponse?.();
       return Response.json(drafts.get(key));
     }
@@ -83,7 +83,7 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
       assert.equal(verify('sha256', articleApprovalMessage({ ...binding, ...(mcp ? { resource: 'https://other.invalid/mcp/service' } : { origin: 'https://other.invalid' }) }, approval),
         keys.publicKey, Buffer.from(approval.signature, 'base64')), false);
       const receipt = { ...draft, status: 'published', publish_key: key, external_approval_id: approval.approval_id,
-        published_at: new Date().toISOString(), url: origin + '/fa/blog/fixture-article' };
+        published_at: new Date().toISOString(), url: origin + '/fa/blog/' + String(draft['slug']) };
       publications.set(key, receipt);
       if (loseResponse) throw new Error('test lost response after commit');
       return Response.json(receipt);
