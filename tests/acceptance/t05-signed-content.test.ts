@@ -242,6 +242,75 @@ it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') 
     assert.equal(done.result?.verification, 'reconciled');
     assert.equal(publishCalls, 1);
     assert.equal(publications.size, 1);
+
+    if (mcp && !crash) {
+      // Real PG lock barriers, not timing-based ordering. The writer holds a
+      // separate connection; observe pg_blocking_pids before releasing it.
+      const db = h.studio.deps.db;
+      const user = owner.session!.user.id;
+      const waitBlocked = async (blocker: number, waiter?: number) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const q = await db.pool.query<{ blocked: boolean }>(
+            'SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND ($2::int IS NULL OR pid=$2) AND $1=ANY(pg_blocking_pids(pid))) AS blocked',
+            [blocker, waiter ?? null]);
+          if (q.rows[0]?.blocked) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        assert.fail('Expected real PostgreSQL lock wait was not observed');
+      };
+      const target = async (id: string) => db.tenant(scope, async tx =>
+        (await tx.query<{target: Record<string, unknown>}>('SELECT target FROM action_intents WHERE id=$1', [id])).rows[0]!.target);
+      loseResponse = false;
+      const denied = await createIntent(); await approve(denied);
+      const writer = await db.pool.connect();
+      let pending: ReturnType<typeof tick> | undefined;
+      try {
+        const pid = Number((await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+        // Begin revocation only after remote draft is created, and hold it until
+        // the signer is demonstrably blocked on the uncommitted user change.
+        beforeDraftResponse = async () => {
+          await writer.query('BEGIN');
+          await writer.query("UPDATE users SET status='disabled' WHERE id=$1", [user]);
+        };
+        pending = tick(); pending.catch(() => undefined);
+        await waitBlocked(pid);
+        await writer.query('COMMIT');
+        await pending;
+        assert.equal(publishCalls, 1);
+        assert.equal(Object.hasOwn(await target(denied.id), 'article_receipt_hash'), false);
+      } finally {
+        beforeDraftResponse = undefined;
+        await writer.query('ROLLBACK').catch(() => undefined);
+        await pending?.catch(() => undefined);
+        await writer.query("UPDATE users SET status='active' WHERE id=$1", [user]);
+        writer.release();
+      }
+      const admitted = await createIntent(); await approve(admitted);
+      const later = await db.pool.connect();
+      let revocation: Promise<unknown> | undefined;
+      try {
+        const pid = Number((await later.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+        h.faults.beforeArticleSign = async id => {
+          assert.equal(id, admitted.id);
+          const blocker = await db.pool.query<{pid: number}>(
+            "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction' AND query LIKE '%FOR SHARE OF m, u%'");
+          assert.equal(blocker.rowCount, 1);
+          revocation = later.query("UPDATE users SET status='disabled' WHERE id=$1", [user]);
+          revocation.catch(() => undefined);
+          await waitBlocked(blocker.rows[0]!.pid, pid);
+        };
+        await tick();
+        await revocation;
+        assert.equal(publishCalls, 2);
+        assert.match(String((await target(admitted.id))['article_receipt_hash']), /^[a-f0-9]{64}$/);
+      } finally {
+        delete h.faults.beforeArticleSign;
+        await revocation?.catch(() => undefined);
+        await later.query("UPDATE users SET status='active' WHERE id=$1", [user]);
+        later.release();
+      }
+    }
   } finally {
     if (harness) await harness.close();
     if (oldOrigins === undefined) delete process.env['STUDIO_CONTENT_V2_ORIGINS']; else process.env['STUDIO_CONTENT_V2_ORIGINS'] = oldOrigins;

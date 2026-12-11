@@ -99,7 +99,7 @@ export async function findMembership(tx: Tx, workspaceId: string, userId: string
  * A disabled account cannot authorize a new signature even with a retained role. */
 export async function findActiveMembership(tx: Tx, workspaceId: string, userId: string): Promise<Role | null> {
   const result = await tx.query<{ role: Role }>(
-    "SELECT m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.user_id = $2 AND u.status = 'active'",
+    "SELECT m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.user_id = $2 AND u.status = 'active' FOR SHARE OF m, u",
     [workspaceId, userId],
   );
   return result.rows[0]?.role ?? null;

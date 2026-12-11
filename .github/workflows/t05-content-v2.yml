@@ -8,6 +8,8 @@ on:
       - 'packages/orchestration/src/execution.ts'
       - 'packages/orchestration/src/index.ts'
       - 'packages/contracts/src/connector.ts'
+      - 'packages/data/src/repos/identity.ts'
+      - 'packages/data/migrations/**'
       - 'tests/support/harness.ts'
       - 'tests/acceptance/t05-signed-content.test.ts'
       - 'apps/dashboard/src/app/(app)/b/**/connections/page.tsx'

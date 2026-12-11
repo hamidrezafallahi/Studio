@@ -88,6 +88,8 @@ export function actionTypeFor(format: ContentFormat): string {
 export interface ExecutionFaults {
   /** فقط برای آزمون crash: پس از پاسخ ارائه‌دهنده و پیش از ثبت نتیجه پرتاب می‌شود. */
   afterSend?: (intentId: string) => void;
+  /** Internal test seam: all signed authorization locks are held; never supplied by a caller or provider. */
+  beforeArticleSign?: (intentId: string) => Promise<void>;
 }
 
 const SYSTEM_ACTOR = { type: 'system' as const, id: 'worker', role: 'service' as const };
@@ -267,12 +269,23 @@ export function createExecutionService(
   }
 
   async function authorizeArticle(call: BrandCall, original: IntentRow, binding: ArticlePublishBinding) {
-    // Re-read inside tenant scope AFTER the remote draft and immediately before signature.
+    // The local authorization linearization point is the durable transaction commit.
+    // All mutable authorization rows are locked before reading their values. Parent
+    // FOR UPDATE locks also conflict with the FK key-share locks of new immutable
+    // policy/revision/approval rows. No remote I/O in this transaction.
     return deps.db.tenant(scopeOf(call), async tx => {
+      await tx.query("SET LOCAL lock_timeout = '10s'");
       const intent = await executionRepo.getIntent(tx, original.id, true);
       if (!intent || intent.state !== 'executing' || intent.is_sample || intent.action_type !== 'article_publish' ||
           intent.channel !== 'website' || intent.format !== 'article' || intent.version !== original.version ||
           Object.hasOwn(intent.target, 'article_receipt_hash')) return null;
+      // Consistent lock order: intent -> brand -> connection -> content -> capability
+      // -> approver membership/user -> brand membership. A deadlock/timeout fails
+      // closed; never retry the authorization or dispatch blindly.
+      if ((await tx.query('SELECT id FROM brands WHERE id=$1 FOR UPDATE', [intent.brand_id])).rowCount !== 1 ||
+          (await tx.query('SELECT id FROM connections WHERE id=$1 FOR UPDATE', [intent.connection_id])).rowCount !== 1 ||
+          (await tx.query('SELECT id FROM content_items WHERE id=$1 FOR UPDATE', [intent.content_id])).rowCount !== 1 ||
+          (await tx.query('SELECT action FROM capabilities WHERE connection_id=$1 AND action=$2 FOR SHARE', [intent.connection_id, intent.action_type])).rowCount !== 1) return null;
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection || connection.status !== 'active' || !isContentV2(connection)) return null;
       const authority = contentAuthority(connection), target = destinationBinding(connection);
@@ -294,7 +307,8 @@ export function createExecutionService(
           approval.policy_revision !== brand.policy.revision || approval.approved_at > now || approval.expires_at <= now) return null;
       const workspaceRole = await identityRepo.findActiveMembership(tx, intent.workspace_id, approval.approver_id);
       if (!workspaceRole) return null;
-      const role = workspaceRole === 'owner' ? workspaceRole : await brandRepo.findBrandMembership(tx, intent.brand_id, approval.approver_id);
+      const role = workspaceRole === 'owner' ? workspaceRole : (await tx.query<{ role: string }>(
+        'SELECT role FROM brand_memberships WHERE brand_id=$1 AND user_id=$2 FOR SHARE', [intent.brand_id, approval.approver_id])).rows[0]?.role;
       if (role !== 'owner' && role !== 'reviewer') return null;
       // Commit the exact expected receipt before a signature can leave this transaction.
       // No token, private key or signature stored. The immutable intent's approved
@@ -302,8 +316,16 @@ export function createExecutionService(
       let slug: unknown;
       try { slug = JSON.parse(current.text)?.slug; } catch { return null; }
       if (typeof slug !== 'string' || slug.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
-      const signed = await signArticleApproval(authority, binding, approval, now);
-      if (!signed) return null;
+      await faults.beforeArticleSign?.(intent.id);
+      const signed = await signArticleApproval(authority, binding, {
+        ...approval, expires_at: new Date(Math.min(approval.expires_at.getTime(), intent.expires_at.getTime())),
+      }, deps.now);
+      // Key-file read may yield; recheck current time/expiry before the durable
+      // commitment. The locks remain held until Database.tenant commits.
+      const issuedNow = deps.now();
+      if (!signed || issuedNow >= approval.expires_at || issuedNow >= intent.expires_at ||
+          issuedNow < intent.scheduled_at_utc || signed.expires_at <= Math.floor(issuedNow.getTime()/1000) ||
+          !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
       const receiptHash = articleReceiptHash({ id: binding.article_id, snapshot_hash: binding.snapshot_hash,
         draft_version: binding.draft_version, external_approval_id: signed.approval_id,
         url: authority.public_origin + '/fa/blog/' + slug });

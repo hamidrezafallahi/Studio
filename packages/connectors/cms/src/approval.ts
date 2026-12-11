@@ -50,10 +50,8 @@ export function articleApprovalMessage(b: ArticlePublishBinding, a: ApprovalFiel
   return Buffer.from(values.join('\n'), 'utf8');
 }
 export async function signArticleApproval(authority: ArticleAuthority, binding: ArticlePublishBinding,
-  approval: { id: string; approver_id: string; policy_revision: number; expires_at: Date }, now: Date): Promise<SignedArticleApproval | null> {
-  const issued = Math.floor(now.getTime() / 1000);
-  const expires = Math.min(issued + 90, Math.floor(approval.expires_at.getTime() / 1000));
-  if (expires <= issued || !id(approval.id) || !id(approval.approver_id) ||
+  approval: { id: string; approver_id: string; policy_revision: number; expires_at: Date }, now: Date | (() => Date)): Promise<SignedArticleApproval | null> {
+  if (!id(approval.id) || !id(approval.approver_id) ||
       !Number.isSafeInteger(approval.policy_revision) || approval.policy_revision < 1 ||
       authority.origin !== binding.origin || authority.resource !== binding.resource ||
       (binding.resource !== undefined && binding.resource !== binding.origin + MCP_RESOURCE_PATH) || authority.client_id !== binding.client_id ||
@@ -64,6 +62,9 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
     const key = createPrivateKey(pem);
     if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
         (key.asymmetricKeyDetails?.modulusLength ?? 0) > 4096) return null;
+    const issued = Math.floor((typeof now === 'function' ? now() : now).getTime() / 1000);
+    const expires = Math.min(issued + 90, Math.floor(approval.expires_at.getTime() / 1000));
+    if (!Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) || expires <= issued) return null;
     const a: ApprovalFields = { key_id: authority.key_id, approval_id: approval.id, approver_id: approval.approver_id,
       policy_revision: approval.policy_revision, draft_version: binding.draft_version, issued_at: issued, expires_at: expires };
     const signature = sign('sha256', articleApprovalMessage(binding, a),
