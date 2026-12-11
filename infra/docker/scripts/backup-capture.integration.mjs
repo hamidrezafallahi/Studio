@@ -7,6 +7,8 @@ import { mkdtemp, mkdir, readdir, writeFile, readFile, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Readable } from 'node:stream';
+import { writeEncryptedBackup } from './backup-encrypted.mjs';
 import { inventoryCandidate,digest } from './backup-trust.mjs';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
@@ -134,6 +136,11 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   await assert.rejects(backupStaging(options),/Unsafe USTAR path/);
   assert.deepEqual(await readdir(out),[]);
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','rm "/var/lib/studio/assets/unsafe name"']);
+  // A malformed/dangling JSON asset reference is rejected even though all files exist.
+  query(pg,"INSERT INTO content_revisions(workspace_id,brand_id,content_id,revision,text,asset_ids,qa_result,hash,generator,created_by) SELECT workspace_id,brand_id,content_id,999,'synthetic invalid reference','[\"00000000-0000-0000-0000-000000000001\"]'::jsonb,qa_result,hash,generator,created_by FROM content_revisions LIMIT 1");
+  try{await assert.rejects(backupStaging(options),/Dangling or inconsistent asset reference/);}
+  finally{query(pg,'BEGIN; ALTER TABLE content_revisions DISABLE TRIGGER content_revisions_immutable; DELETE FROM content_revisions WHERE revision=999; ALTER TABLE content_revisions ENABLE TRIGGER content_revisions_immutable; COMMIT;');}
+  assert.deepEqual(await readdir(out),[]);
   // Missing file or same-size wrong content must fail before COMPLETE.
   const key=fixture.asset.storage_key;
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','mv "/var/lib/studio/assets/$1" "/var/lib/studio/assets/$1.old"','sh',key]);
@@ -194,6 +201,35 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const restoredText=docker(['run','--rm','--network','none','--read-only','--user','1000:1000','--mount',
     'type=volume,source='+restored.assetsVolume+',target=/assets,readonly','--entrypoint','/bin/cat','postgres:18','/assets/fixture.txt'],{encoding:'utf8'});
   assert.equal(restoredText,'synthetic asset marker');
+  // Deliberately synthesize a trusted/pinned but semantically incomplete bundle.
+  // Lower-level writer is used only here to bypass the staging asset check.
+  // All bytes and identities in this integration are synthetic.
+  const empty=join(root,'empty-archive');await mkdir(empty);
+  const emptyTar=execFileSync('tar',['--format=ustar','-cf','-','-C',empty,'.']);
+  const badBundle=await writeEncryptedBackup({
+    root:out,recipient,metadata:envelope.manifest.metadata,capture:envelope.capture,
+    source:async n=>({stream:Readable.from([n==='database.dump'?dump:emptyTar]),done:Promise.resolve()}),
+    verifyQuiescence:async()=>{}
+  });
+  let missingProject;
+  await assert.rejects(restoreDisposable(await recoveryOptions(badBundle)),e=>{
+    const m=/Recovery failed; isolated namespace retained for inspection: (studio-t04-restore-[a-f0-9]{32})/.exec(e.message);
+    if(!m||!/Missing referenced asset/.test(e.message))return false;
+    missingProject=m[1];return true;
+  });
+  assert.ok(missingProject);
+  assert.equal((await readRecoveryJournal(workspaceRoot,missingProject)).state,'QUARANTINED_FAILED');
+  const missingIds=docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+missingProject],{encoding:'utf8'}).trim().split(/\s+/).filter(Boolean);
+  assert.equal(missingIds.length,1);
+  assert.equal(docker(['inspect','--format','{{.State.Running}}',missingIds[0]],{encoding:'utf8'}).trim(),'false');
+  if(ci){
+    docker(['rm','-f',missingIds[0]]);
+    for(const suffix of ['_pgdata','_assets']){
+      const volume=missingProject+suffix;
+      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===missingProject)
+        docker(['volume','rm',volume]);
+    }
+  }else console.log('Missing-asset synthetic recovery namespace retained: '+missingProject);
   // A dump containing a postgres-owned object cannot be restored by the
   // unprivileged import session. Failed target must be stopped/quarantined.
   query(pg,'CREATE TABLE public.t04_privileged_owner_fixture(value text)');

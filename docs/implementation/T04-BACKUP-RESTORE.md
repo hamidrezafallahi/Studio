@@ -1,4 +1,6 @@
 # T04.2 — Backup & Restore
+
+**Current T04.2G operational contract:** [Disaster Recovery Runbook](T04-DISASTER-RECOVERY-RUNBOOK.md) supersedes historic B–F commands below. Linux-only, structural verification separate from owner acceptance. Do not execute historical commands.
 Date: 2026-12-11. Status: in_progress. Base 00731ead840a567d3b9b9366ad4f9dca90f77572; branch infra/t04.2-backup-restore.
 ## Proposed design and release gates
 - Cold/quiesced logical backup: owner-approved maintenance window; stop dashboard/API/worker and other writers/migrator, confirm no remaining application sessions or active side effects. PostgreSQL 18 pg_dump custom format and read-only assets snapshot while quiesced. Never auto-resume after ambiguous failure.
@@ -66,3 +68,6 @@ G.1 CI 48815669673 failed due inventory regex escaping, fixed G.2. G.2 CI 488161
 
 ### T04.2G.4 — final hardening before independent re-review
 G.3 CI 48817073159 passed 24 focused + 1 integration, 0 failed/skipped. Strengthen manifest digest binding to the same inherited descriptor used by age; pin private encrypted snapshot directory; inventory exact ciphertext file sizes and marker, preflight aggregate space, reject wrong approved native identity. Linux operational commands fail closed on other platforms. Source ordinary local volume driver checks, exact tagged PG backup/fence backend cleanup, recovery local volume/asset UID/GID/mode checks, cancellable readiness, durable stop journal retaining prior structural verification. Explicit scope of RESTORE_VERIFIED: structural/schema/ACL/role/referenced asset integrity only, NOT original Vault key decryption, cutover or provider reconciliation. Pin runner ubuntu-26.04 (official actions/runner-images README confirms label), exact actions, Node 26.4.0, age package 1.2.1-1build1, postgres RepoDigest observed in G.3 CI postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328. Runner/kernel and apt mirror updates remain possible; fail closed if pinned inputs unavailable. Add cancellation, wrong identity, inventory size/completion and journal regressions; new CI pending.
+
+### T04.2G.5 — direct recovery negative and runbook
+Bound second archive scan and restored scan; live invalid JSON reference capture regression and independently pinned synthetic bundle with missing referenced file must fail restore and quarantine. Current runbook consolidated; old README CLI examples marked superseded; targeted static CI/runbook regression added. New CI pending.

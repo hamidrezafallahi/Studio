@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { stableOpen,readStable,hashOpened } from './backup-stable-file.mjs';
 import { checkFreeBytes,checkSize,MAX_PAYLOAD,RESERVE,recoveryRequired } from './backup-limits.mjs';
 import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped } from './backup-recovery-journal.mjs';
-import { expectedAssets } from './backup-assets.mjs';
+import { expectedAssets,assetArchiveVerifier } from './backup-assets.mjs';
 import { normalizeSchema } from './backup-schema-security.mjs';
 
 test('stable descriptor detects replacement/in-place mutation and rejects linked input',async t=>{
@@ -54,4 +54,20 @@ test('durable recovery journal starts unverified and namespace stop rejects wron
   await assert.rejects(stopRecoveryNamespace(fake,project),/Unexpected recovery namespace/);
   assert.equal(stops,0);
   assert.equal(normalizeSchema('x\n\\restrict abc\nGRANT SELECT;\n\\unrestrict abc'),'x\nGRANT SELECT;');
+});
+
+test('archive verification rejects exceeding configured byte ceiling',()=>{
+  const v=assetArchiveVerifier([],2n);
+  assert.throws(()=>v.update(Buffer.alloc(3)),/size limit/);
+});
+test('CI and current runbook retain the narrow recovery gate contract',async()=>{
+  const root=new URL('../../../',import.meta.url);
+  const workflow=await readFile(new URL('.github/workflows/t04-backup.yml',root),'utf8');
+  for(const entry of ['ubuntu-26.04','26.4.0','age=1.2.1-1build1','packages/data/migrations/**','packages/data/src/migrate.ts','packages/media/src/store.ts','packages/security/src/vault.ts','infra/docker/compose.yml','infra/docker/Dockerfile','backup-remediation.test.mjs','backup-capture.integration.mjs','workflow_dispatch','persist-credentials: false'])
+    assert.ok(workflow.includes(entry),'missing targeted CI contract: '+entry);
+  const integration=await readFile(new URL('infra/docker/scripts/backup-capture.integration.mjs',root),'utf8');
+  assert.match(integration,/postgres@sha256:[a-f0-9]{64}/);
+  const runbook=await readFile(new URL('docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md',root),'utf8');
+  for(const entry of ['BACKUP_COMPLETED','RESTORE_VERIFIED','QUARANTINE_STOP_FAILED','--stop-interrupted','APPROVED_RECIPIENT_SHA256','INVENTORY_SHA256','--disposable-only','--maintenance-confirmed','operational_acceptance:false','NOLOGIN','No automatic replay'])
+    assert.ok(runbook.includes(entry),'missing operational contract: '+entry);
 });

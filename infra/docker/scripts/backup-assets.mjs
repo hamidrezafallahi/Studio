@@ -1,6 +1,7 @@
 // Schema 0007 explicit reference contract; later migrations require review.
 import { AssetTarValidator } from './backup-ustar.mjs';
 import { createHash } from 'node:crypto';
+import { MAX_PAYLOAD,checkSize } from './backup-limits.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
 export const ASSET_ROWS_SQL="SELECT coalesce(json_agg(row_to_json(a) ORDER BY storage_key,id),'[]'::json) FROM (SELECT id,workspace_id,brand_id,storage_key,checksum,byte_size::text FROM assets LIMIT 20001) a";
@@ -37,7 +38,9 @@ export async function collectAssetRows(query,pg){
 }
 // Verify every referenced path/size/hash from a streaming archive. Unreferenced
 // files are counted/reported, never deleted (e.g. crash leftovers).
-export function assetArchiveVerifier(rows){
+export function assetArchiveVerifier(rows,maxBytes=MAX_PAYLOAD){
+  checkSize(maxBytes);
+  let total=0n;
   const remaining=expectedAssets(rows);
   const seen=new Set(),hash=createHash('sha256');
   let fileCount=0,orphanCount=0;
@@ -49,7 +52,7 @@ export function assetArchiveVerifier(rows){
     seen.add(path);remaining.delete(path);
   }});
   return {
-    update(chunk){hash.update(chunk);tar.update(chunk);},
+    update(chunk){total+=BigInt(chunk.length);checkSize(total,maxBytes);hash.update(chunk);tar.update(chunk);},
     finish(){
       tar.finish();
       if(remaining.size)throw new Error('Missing referenced asset');
