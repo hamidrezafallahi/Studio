@@ -164,3 +164,77 @@ Independent reviewer: compare original reviewed refs to exact tested refs and fi
 
 ## T05.ARCH.2C-R-FINAL — final scoped security re-review (2026-12-11)
 Status: **APPROVE (scoped code security gate only)** for IR-01/02/03, exact reviewed/tested Studio 222fdb5f56e324603c341698ce4e3c5b8d8937c7, Luca 954bdc79f9a82420df64babbb9ec9d76dc887c9b. Existing CI 48833868690 (33), 48833868659 (baseline reproduction and populated upgrade), 48833868713 (real wire 1), Luca 48831743848 (59), 48831743875 (14), 48831743825 (frontend) verified; 107/107 fixed-code tests, zero fail/skip, no new tests. Read [full final review](T05-MCP-SECURITY-REVIEW.md). Reviewer source-only pass, no runtime changes or specialist attestation. IR-SC01 remains release blocker. PR #5 already merged by owner at a67e77642383a17a7e1455a7ed656cea10403ae6; T05 tested against old base 00731ea, backup/restore still explicitly 0007-only at new master. Next proposed T05.T04-INTEGRATION coordination slice: integrate latest Studio master into T05 development, review/validate explicit 0008 backup/restore contract, combined T04/T05 targeted CI and review before T05.2C.1 operational migration. No bypass of recovery gates; no PR #5/master mutation. Operational acceptance, key custody/egress/TLS/revoke, real staging approval, REST retirement and production readiness remain open. Both PR #4 draft; no merge/deploy/publish.
+
+<!-- T04.2 history integrated from master a67e776; original entries preserved below. -->
+### T04.2A — 2026-12-11
+- **in_progress** — [T04-BACKUP-RESTORE.md](T04-BACKUP-RESTORE.md). Branch from master 00731ea. Manifest helper and focused synthetic tests; CI pending. Actual backup, encryption, retention, isolated restore and DB-backed Vault/job safety not implemented or tested. No T05 or production changes.
+
+
+### T04.2B.1 — 2026-12-11
+- T04.2A passed: [run 48801969572](https://github.com/hamidrezafallahi/Studio/actions/runs/48801969572), commit 8cfe49a. **in_progress** T04.2B: age streaming bundle writer, local staging capture guard and focused tests added. New CI pending; actual Docker capture, encryption acceptance, retention approval and restore pending. No worker/network/T05 changes.
+
+
+### T04.2B.2 — 2026-12-11
+- B.1 manifest/encryption CI passed: [48803481768](https://github.com/hamidrezafallahi/Studio/actions/runs/48803481768), 94e648a. B.2 real disposable PG18/assets capture job added, CI pending. No owner environment commands; T04.2 remains in_progress.
+
+
+### T04.2C.1 — 2026-12-11
+- B.2 disposable PG18/assets capture CI passed [48803937708](https://github.com/hamidrezafallahi/Studio/actions/runs/48803937708) at f2f42c1. C.1 trusted inventory pin, authenticated bundle verification, strict USTAR validator and negative tests added. CI pending. No actual restore, worker or poller startup.
+
+
+### T04.2C.2 — 2026-12-11
+- C.1 first CI 48804649648 failed 2 USTAR tests; fixed in 001d912; [48804761712](https://github.com/hamidrezafallahi/Studio/actions/runs/48804761712) both jobs success. C.2 disposable restore implementation and integration test added; CI pending. No owner data, no app startup, no live cutover.
+
+
+### T04.2D — 2026-12-11
+- C.2 restore CI passed [48805405452](https://github.com/hamidrezafallahi/Studio/actions/runs/48805405452) at 59520cb. D real migrations, DB-backed Vault/asset and recovered job/Telegram quarantine tests added; CI pending. No real credentials or publishing.
+
+
+### T04.2E — 2026-12-11
+- D [48806077294](https://github.com/hamidrezafallahi/Studio/actions/runs/48806077294) passed at 61c4264: 15/15 tests, 0 failed/skipped (full real PG18 schema + Vault/asset/quarantine). E runbook and explicit owner disposable drill added; final CI pending. Owner Windows drill, independent review, retention/key custody and off-host gates pending; T04.2 remains in_progress.
+
+- E final CI [48806885068](https://github.com/hamidrezafallahi/Studio/actions/runs/48806885068) **passed** at 2151ed2 (15/15, no fail/skip). Implementation/CI complete for synthetic environment; T04.2 remains in_progress pending owner-side drill and review/operational gates. Evidence-only follow-up, no code changes.
+
+
+### T04.2F — 2026-12-11
+Windows smoke 9/10 (symlink fixture EPERM; Linux CI passed). Linux target chosen; full Windows test optional. First security self-review F01–F04: capture validation, import hash binding/private workspace/identity, least-privilege restore and stronger quiescence checks. Targeted CI pending. Independent review remains required; no merge or T05 changes.
+
+- T04.2F first security review fixes passed [48810633313](https://github.com/hamidrezafallahi/Studio/actions/runs/48810633313) at be95727, 18/18, 0 failed/skipped. Windows full test optional (Linux target). Independent security review and Linux host/operational acceptance remain open. Evidence-only follow-up; no code change or merge.
+
+### T04.2G.1 — SR-03/04/05 initial remediation
+Independent review result REQUEST CHANGES (owner-supplied findings; no review content in GitHub discussion). Linux-only operational restore: stable directory/file descriptors, O_NOFOLLOW/O_NONBLOCK, fstat before/after, bounded copies, age identity from memory and ciphertext from inherited descriptor. Approved recipient SHA-256 from independently authenticated owner custody; candidate inventory has explicit BACKUP_COMPLETED state, canonical digest and custody reference; restore requires independently obtained inventory pin and approved recipient fingerprint (not authenticity by hash alone). New staging defaults 8 GiB per payload, 256 MiB filesystem reserve, 15 minute stream deadline, signal propagation; capacity and Docker-side cleanup further work pending. CLI changes breaking old experimental commands; do not run operational commands until final runbook and independent review. Synthetic tests only; CI pending. SR01/02/06/07/08/09/10 open. No merge or T05 changes.
+
+### T04.2G.2 — SR-01/02 initial remediation
+Add PostgreSQL transaction-held SHARE locks on reviewed public/app tables, advisory transaction lock, exported snapshot for pg_dump, backend health check, existing lifecycle/session/prepared checks (exclude only exact fence PID), second streaming archive SHA comparison before COMPLETE. Cross-check all schema 0007 assets rows, scoped content_revisions.asset_ids, parent references, Zernio asset ID/version/checksum; compare content-addressed paths, byte counts and SHA256 during capture and separately re-read restored assets volume. Orphans counted not removed. Explicit schema 0007 gate; bounded row count/SQL output; no host filesystem snapshot or malicious admin guarantee. Recipient fingerprint and custody ID now bound inside encrypted manifest and independent inventory. Synthetic integration regressions added for missing/same-size corrupt files; CI pending. Further SR05/06/07/08/09/10 work remains.
+
+### T04.2G.3 — SR05/06/07/08/09/10 remediation
+G.1 CI 48815669673 failed due inventory regex escaping, fixed G.2. G.2 CI 48816186619 manifest succeeded, integration failed interactive psql SELECT terminators; fixed. Add source DB/assets capacity estimates, bound database_bytes in manifest, conservative Docker volume capacity gate; inspect actual restored schema and DB ACL against fresh isolated reference database created solely from locally reviewed checksum-matching migrations; check incoming/outgoing role memberships and no unexpected login. Add durable private recovery journal before Docker resources, explicit RESTORE_VERIFIED only after schema/asset/role/isolation gates, stop-only crash quarantine with label/name/network verification, fail state if stop cannot be verified; no volume deletion. Remove temporary disposable password file after init. Add regression tests stable FD, capacity, asset metadata, journal, live fence DML/competing lock and malicious ACL/RLS restore. CI path coverage expanded and action SHAs/package version pinned; runner/image digest still needs follow-up. Pending validation; no claim independent approval or real data acceptance.
+
+### T04.2G.4 — final hardening before independent re-review
+G.3 CI 48817073159 passed 24 focused + 1 integration, 0 failed/skipped. Strengthen manifest digest binding to the same inherited descriptor used by age; pin private encrypted snapshot directory; inventory exact ciphertext file sizes and marker, preflight aggregate space, reject wrong approved native identity. Linux operational commands fail closed on other platforms. Source ordinary local volume driver checks, exact tagged PG backup/fence backend cleanup, recovery local volume/asset UID/GID/mode checks, cancellable readiness, durable stop journal retaining prior structural verification. Explicit scope of RESTORE_VERIFIED: structural/schema/ACL/role/referenced asset integrity only, NOT original Vault key decryption, cutover or provider reconciliation. Pin runner ubuntu-26.04 (official actions/runner-images README confirms label), exact actions, Node 26.4.0, age package 1.2.1-1build1, postgres RepoDigest observed in G.3 CI postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328. Runner/kernel and apt mirror updates remain possible; fail closed if pinned inputs unavailable. Add cancellation, wrong identity, inventory size/completion and journal regressions; new CI pending.
+
+### T04.2G.5 — final acceptance contract
+Add direct semantic recovery negative (pinned encrypted synthetic bundle missing referenced asset), dangling JSON reference capture negative, bounded archive rescans, static narrow CI/runbook regression, authoritative Linux DR runbook, decisions and README supersession. Independent re-review and native Linux operational acceptance remain open. No merge, T05, existing data or production changes; new CI pending.
+
+- T04.2G remediation implemented and CI verified at ad6120c (48818519606, 30/30, 0 failures/skips). SR-01–10 code/docs regressions; independent re-review remains OPEN, native Linux and operational owner gates remain OPEN. Stop at T04.2G; PR #5 Draft, no merge. See authoritative DR runbook and evidence/T04/backup-restore-ci.md. Evidence-only follow-up; no code change.
+
+### T04.2G-R1 — targeted remediation in progress
+Baseline 2355507; owner-reported re-review closes SR01/02/03/04/06/08/09/10 code scope, operational gates unchanged. Shared Docker runner passes global signal to all main commands and streams, waits for close after AbortError, separate bounded cleanup; uncertain daemon lifecycle outcomes fail closed, namespace label/name cross-check and re-enumeration, explicit journal write errors. Envelope/inventory/marker v2 only; v1 experimental bundles rejected, recapture rather than rewrite. Fault injection and CI pending; no deployment/merge.
+
+### T04.2G-R1 fault-injection slice
+Preserve primary capture error with uncertainty, durable stop intent, sticky uncertainty from crash/failed lifecycle RPC, explicit journal failure. Add subprocess abort/timeout/close tests, simulated daemon create/start timeout/nonzero, delayed resources, stop lost response, namespace mismatch, real filesystem journal fault, and legacy format rejection. Include only targeted backup CI; retain synthetic volumes too (ephemeral CI runner storage). CI pending.
+
+### T04.2G-R1 — additional targeted verification
+Persist pending failure cleanup before stop, preserve explicit transient journal error, wait for tagged PostgreSQL backend termination, separate actual Stop timeout/nonzero child from daemon response, real synthetic Docker exec cancellation regression. Prior R1.1 CI 48824321318 failed capture error diagnostic (not weakened gate); fixed in f0d5f4c. R1.2 focused 41/41 in run 48824686289; final CI pending. No new unrelated scope.
+
+- T04.2G-R1 code remediation and targeted CI verified at 6780ac7 (48825153469, 45/45, 0 failed/skipped). RR-01/02/03 implemented; Final Independent Security Re-review OPEN. Existing operational gates unchanged; v2 envelope/inventory/marker mandatory; uncertain daemon outcomes require manual handling. PR #5 Draft, no merge. Stop before T04.3. See DR Runbook and CI Evidence.
+
+## T04.2 — Security sign-off and merge readiness (2026-12-11)
+
+Owner supplied Final Independent Security Re-review: Code Security Approval APPROVE; SR-01–10 accepted within reviewed code scope; RR-01/02/03 resolved; no merge blocker identified by reviewer; Operational Acceptance PENDING; Production Readiness NOT APPROVED. Scope is reviewed HEAD 33b9bfee91431543fae4ad81487226f86b19a9c2, exact tested code 6780ac723d0fbd36731e758283a292bbd7c78411. GitHub review submissions and review threads were empty at inspection; this records the owner-reported independent review, not a GitHub APPROVE review submission by this agent. No R2 absent a new documented finding.
+
+Verified GitHub evidence: [CI 48825153469](https://github.com/hamidrezafallahi/Studio/actions/runs/48825153469) completed success on tested code, 44 focused + 1 integration, 45/45, zero fail/skip. Compare tested code to reviewed HEAD: exactly one docs-only commit (PROGRESS, WORK-REPORT, DR Runbook, CI Evidence). Additional [CI 48825668367](https://github.com/hamidrezafallahi/Studio/actions/runs/48825668367) completed success on reviewed HEAD itself; job 150126087967 44/44 and job 150126089161 1/1, no fail/skip, live Docker cancellation evidence confirmed in logs. No new test run claimed for this sign-off documentation commit.
+
+Master at CI and current master: 00731ead840a567d3b9b9366ad4f9dca90f77572. Reviewed branch 22 commits ahead, 0 behind, merge base equals master; PR #5 Open/Draft/unmerged, mergeable=true, mergeable_state=clean, no reported conflict. Base unchanged, no new integration validation required specifically due to base movement at this snapshot. Both check-runs manifest and capture succeeded on tested and reviewed SHAs. Combined legacy status list empty. Branch metadata protected=false, protection.enabled=false, required_status_checks enforcement off, contexts/checks empty; visible repository rulesets list empty. Full branch protection endpoint returned 403 (integration lacks access), effective branch rules endpoint unavailable to connector. Therefore no mandatory check visible, but do not claim exhaustive policy verification; owner must confirm effective rules/required reviews/checks in GitHub before authorizing merge. Existing T04 CI and all owner gates remain mandatory project acceptance criteria regardless of GitHub enforcement.
+
+Decision: code security signed off in reviewed scope; conditional merge readiness, not merge authorization. PR stays Draft. Before any ready/merge action re-check exact head/base, docs-only delta, current required checks/policies, and obtain explicit owner permission. If base or executable scope changes, require integration validation and targeted security review as appropriate. No automatic merge, deployment, R2 or T05 changes. T04.2H plan prepared at [T04.2H-LINUX-ACCEPTANCE.md](T04.2H-LINUX-ACCEPTANCE.md); not executed. All operational gates remain pending (maintenance, key custody, authenticated independent off-host inventory, provenance, native Linux drill, capacity/retention/RPO/RTO, separate real-data/Vault drill, uncertainty handling, post-backup effects/Telegram reconciliation before future cutover). No owner secrets used, no worker/poller/API/real publication activated, no volume deletion.
