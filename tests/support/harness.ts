@@ -231,6 +231,7 @@ export async function createHarness(
     ffmpegPath?: string;
     zernioFetch?: ZernioFetch;
     cmsFetch?: (input: string, init: RequestInit) => Promise<Response>;
+    cmsMcpSessionFactory?: import('../../packages/connectors/cms/src/index.ts').ContentMcpSessionFactory;
     zernioEnv?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<Harness> {
@@ -274,6 +275,7 @@ export async function createHarness(
     telegramFetch: telegram.fetch,
     telegramApiOrigin: 'https://telegram.example.invalid',
     cmsFetch: options.cmsFetch ?? (async () => new Response('{}', { status: 503 })),
+    ...(options.cmsMcpSessionFactory ? { cmsMcpSessionFactory: options.cmsMcpSessionFactory } : {}),
     zernioEnv: options.zernioEnv ?? {},
     zernioFetch:
       options.zernioFetch ??

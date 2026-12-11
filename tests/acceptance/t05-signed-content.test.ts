@@ -7,19 +7,22 @@ import { join } from 'node:path';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
 import { hashContentRevision } from '@studio/domain';
-import { articleApprovalMessage, CONTENT_PROTOCOL, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
+import { articleApprovalMessage, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type CmsFetch, type ContentMcpSessionFactory } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
-it('T05 signed publication requires actual approval, rechecks policy, and reconciles without resending', async () => {
+for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'injected MCP session' : 'REST') + ') requires actual approval, rechecks policy, and reconciles without resending', async () => {
   const origin = 'https://t05.example.invalid', clientId = 'studio-test', keyId = 'fixture-key';
+  const resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const dir = await mkdtemp(join(tmpdir(), 't05-approval-test-'));
   const keyPath = join(dir, 'test-private.pem');
   await writeFile(keyPath, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
   const oldOrigins = process.env['STUDIO_CONTENT_V2_ORIGINS'];
+  const oldMcpOrigins = process.env['STUDIO_CONTENT_MCP_ORIGINS'];
   const oldAuthorities = process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
   process.env['STUDIO_CONTENT_V2_ORIGINS'] = origin;
+  process.env['STUDIO_CONTENT_MCP_ORIGINS'] = origin;
   delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
   const drafts = new Map<string, Record<string, unknown>>();
   const publications = new Map<string, Record<string, unknown>>();
@@ -33,6 +36,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
       const form = new URLSearchParams(String(init.body));
       assert.equal(form.get('client_secret'), 'fixture-secret');
       assert.equal(form.get('client_id'), clientId);
+      assert.equal(form.get('resource'), mcp ? resource : null);
       tokenScopes = String(form.get('scope')).split(' ');
       return Response.json({ access_token: 'fixture-token', token_type: 'Bearer', expires_in: 300 });
     }
@@ -65,7 +69,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
       assert.ok(draft);
       const approval = body['approval'] as SignedArticleApproval;
       const binding: ArticlePublishBinding = {
-        origin, client_id: clientId, article_id: String(draft['id']), content_id: String(draft['content_id']),
+        origin, ...(mcp ? { resource } : {}), client_id: clientId, article_id: String(draft['id']), content_id: String(draft['content_id']),
         revision: Number(draft['revision']), intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
         snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']), publish_key: key,
         draft_version: String(draft['draft_version']), key_id: keyId,
@@ -76,7 +80,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
       assert.ok(approval.expires_at > approval.issued_at && approval.expires_at - approval.issued_at <= 90);
       assert.ok(verify('sha256', articleApprovalMessage(binding, approval),
         { key: keys.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(approval.signature, 'base64')));
-      assert.equal(verify('sha256', articleApprovalMessage({ ...binding, origin: 'https://other.invalid' }, approval),
+      assert.equal(verify('sha256', articleApprovalMessage({ ...binding, ...(mcp ? { resource: 'https://other.invalid/mcp/service' } : { origin: 'https://other.invalid' }) }, approval),
         keys.publicKey, Buffer.from(approval.signature, 'base64')), false);
       const receipt = { ...draft, status: 'published', publish_key: key, external_approval_id: approval.approval_id,
         published_at: new Date().toISOString(), url: origin + '/fa/blog/fixture-article' };
@@ -87,9 +91,45 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
     const operation = url.pathname.split('/').pop()!;
     return !hideReceipt && publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
   };
+  // The fake application is shared across transports only inside this test. The MCP
+  // connector itself must never call REST routes or /me. No SDK/live-wire proof.
+  const mcpFetch: CmsFetch = async (raw, init) => {
+    const path = new URL(raw).pathname;
+    assert.equal(new URL(raw).origin, origin);
+    if (path === '/.well-known/oauth-protected-resource/mcp/service')
+      return Response.json({ resource, authorization_servers: [issuer], bearer_methods_supported: ['header'] });
+    if (path === '/.well-known/oauth-authorization-server/api/service-identity/')
+      return Response.json({ issuer, token_endpoint: issuer + 'token', grant_types_supported: ['client_credentials'] });
+    assert.equal(path, '/api/service-identity/token');
+    return fetch(raw, init);
+  };
+  const sessionFactory: ContentMcpSessionFactory = async options => {
+    assert.equal(options.resource, resource);
+    return {
+      async listTools() { return ['content_health', 'create_article_draft', 'get_operation_status',
+        ...(tokenScopes.includes('articles.publish') ? ['publish_article'] : [])]; },
+      async callTool(name, args) {
+        const request = args['request'] as Record<string, unknown> | undefined;
+        let path: string, method = 'GET', body: unknown;
+        const headers = new Headers({ authorization: 'Bearer fixture-token' });
+        switch (name) {
+          case 'content_health': path = '/api/content/v2/health'; break;
+          case 'create_article_draft': path = '/api/content/v2/articles'; method = 'POST'; body = request!['input'];
+            headers.set('idempotency-key', String(request!['idempotency_key'])); break;
+          case 'publish_article': path = '/api/content/v2/articles/' + String(request!['article_id']) + '/publish';
+            method = 'POST'; body = request!['input']; headers.set('idempotency-key', String(request!['idempotency_key'])); break;
+          case 'get_operation_status': path = '/api/content/v2/operations/' + String(request!['operation_key']); break;
+        }
+        const response = await fetch(origin + path, { method, headers, redirect: 'error', body: body === undefined ? undefined : JSON.stringify(body) });
+        return { isError: !response.ok, structuredContent: { profile: CONTENT_MCP_PROFILE,
+          status_code: response.status, payload: await response.json(), client_id: clientId, resource } };
+      },
+      async close() {},
+    };
+  };
   let harness: Awaited<ReturnType<typeof createHarness>> | undefined;
   try {
-    harness = await createHarness({ cmsFetch: fetch });
+    harness = await createHarness(mcp ? { cmsFetch: mcpFetch, cmsMcpSessionFactory: sessionFactory } : { cmsFetch: fetch });
     const h = harness;
     const owner = await h.owner();
     const { brand } = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },
@@ -98,10 +138,10 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
     const policy = await owner.ok('getPolicy', { params });
     await owner.ok('updatePolicy', { params, body: { expected_revision: policy.revision, mode: 'review_required' } });
     const conn = await owner.ok('createConnection', { params, body: { provider: 'cms', secret: 'fixture-secret',
-      config: { protocol: CONTENT_PROTOCOL, base_url: origin, client_id: clientId } } });
+      config: { protocol: mcp ? CONTENT_MCP_PROFILE : CONTENT_PROTOCOL, base_url: origin, client_id: clientId } } });
     assert.equal(conn.capabilities.find(c => c.action === 'article_publish')?.status, 'needs_access');
     process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = JSON.stringify({ [conn.id]: {
-      origin, public_origin: origin, client_id: clientId, key_id: keyId, private_key_path: keyPath,
+      origin, ...(mcp ? { resource } : {}), public_origin: origin, client_id: clientId, key_id: keyId, private_key_path: keyPath,
     } });
     const tested = await owner.ok('testConnection', { params: { ...params, connection_id: conn.id } });
     assert.equal(tested.capabilities.find(c => c.action === 'article_publish')?.reason_code, 'FIRST_LIVE_AUTHORIZED');
@@ -166,6 +206,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
   } finally {
     if (harness) await harness.close();
     if (oldOrigins === undefined) delete process.env['STUDIO_CONTENT_V2_ORIGINS']; else process.env['STUDIO_CONTENT_V2_ORIGINS'] = oldOrigins;
+    if (oldMcpOrigins === undefined) delete process.env['STUDIO_CONTENT_MCP_ORIGINS']; else process.env['STUDIO_CONTENT_MCP_ORIGINS'] = oldMcpOrigins;
     if (oldAuthorities === undefined) delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES']; else process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = oldAuthorities;
     await rm(dir, { recursive: true, force: true });
   }
