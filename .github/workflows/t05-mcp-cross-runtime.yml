@@ -115,8 +115,11 @@ jobs:
           assert counters is not None
           assert counters.attrib['total'] == '1' and counters.attrib['passed'] == '1'
           e = json.loads((Path(os.environ['T05_WIRE_DIR'])/'wire-evidence.json').read_text())
-          assert (e['draftRequests'], e['publishRequests'], e['successfulPublishRequests']) == (5,4,1)
-          print('Cross-runtime acceptance: 1/1 passed; 5 draft requests, 4 publish attempts, 1 actual publication')
+          assert (e['draftRequests'], e['publishRequests'], e['successfulPublishRequests']) == (16,11,1)
+          assert (e['localDenials'], e['deniedRequests']) == (5,10)
+          assert e['publicIsolation'] and e['tenantIsolation'] and e['sameTokenRestored']
+          assert len(set(e['observed'])) == 10
+          print('Cross-runtime acceptance: 1/1 passed; 16 draft requests, 11 publish attempts, 10 denied, 1 actual publication; 5 local denials')
           PY
       - name: Clean ephemeral keys and fixture
         if: always()

@@ -1,6 +1,11 @@
 using Api.AgentInterface;
 using Api.Security;
 using Application.Capabilities.Content;
+using Application.Capabilities.Catalog;
+using OnlineShop.Domain.Interfaces;
+using Microsoft.AspNetCore.Http;
+using System.Collections.Concurrent;
+using static OpenIddict.Abstractions.OpenIddictConstants;
 using Application.Common.Interfaces;
 using Infrastructure.Services;
 using MediatR;
@@ -61,6 +66,8 @@ public sealed class StudioCrossRuntimeTests
         var client = "wire-" + Guid.NewGuid().ToString("N");
         var reader = "read-" + Guid.NewGuid().ToString("N");
         var legacy = "rest-" + Guid.NewGuid().ToString("N");
+        var foreign = "foreign-" + Guid.NewGuid().ToString("N");
+        var catalogTerm = "wirecatalog-" + Guid.NewGuid().ToString("N");
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         using var approvalKey = RSA.Create(2048);
         var approvalPath = Path.Combine(dir, "approval-private.pem");
@@ -82,6 +89,16 @@ public sealed class StudioCrossRuntimeTests
             db.Users.Add(author);
             await db.SaveChangesAsync();
             authorId = author.Id;
+            var category = Category.Create(catalogTerm, "", catalogTerm, "", false, true, null, 0, catalogTerm);
+            var brand = Brand.Create(catalogTerm, "", 0, catalogTerm);
+            db.Categories.Add(category);
+            db.Brands.Add(brand);
+            await db.SaveChangesAsync();
+            var visible = Product.Create(catalogTerm + "-visible", "", category.Id, brand.Id, 0, catalogTerm + "-visible");
+            var inactive = Product.Create(catalogTerm + "-inactive", "", category.Id, brand.Id, 0, catalogTerm + "-inactive");
+            inactive.SetActive(false, 0);
+            db.Products.AddRange(visible, inactive);
+            await db.SaveChangesAsync();
         }
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions {
@@ -103,9 +120,11 @@ public sealed class StudioCrossRuntimeTests
             ["AgentInterface:PublicOrigin"] = origin + "/",
             [$"ServiceIdentity:WorkloadMcpClients:{client}"] = "true",
             [$"ServiceIdentity:WorkloadMcpClients:{reader}"] = "true",
+            [$"ServiceIdentity:WorkloadMcpClients:{foreign}"] = "true",
             [$"ContentIntegration:RequiredDelegatedApprovalClients:{client}"] = "true",
             [$"ContentIntegration:Authors:{client}"] = authorId.ToString(),
             [$"ContentIntegration:Authors:{reader}"] = authorId.ToString(),
+            [$"ContentIntegration:Authors:{foreign}"] = authorId.ToString(),
             [$"ContentIntegration:ApprovalAuthorities:{client}:KeyId"] = keyId,
             [$"ContentIntegration:ApprovalAuthorities:{client}:PublicKeyPem"] = approvalKey.ExportSubjectPublicKeyInfoPem()
         });
@@ -116,18 +135,75 @@ public sealed class StudioCrossRuntimeTests
         }));
         builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(content));
         builder.Services.AddScoped<IArticleIntegrationStore, ArticleIntegrationStore>();
+        builder.Services.AddScoped<IProductRepository, ProductRepository>();
         builder.Services.AddScoped<IBlogContentQualityService>(sp =>
             new BlogContentQualityService(new BlogRepository(sp.GetRequiredService<AppDbContext>())));
         // The fixture hosts the real workload, not unrelated commerce handlers.
         // Keep DI validation enabled; restrict registration to the actual handler under test.
         builder.Services.AddMediatR(o =>
         {
-            o.TypeEvaluator = type => type == typeof(ArticleCapabilityHandler);
+            o.TypeEvaluator = type => type == typeof(ArticleCapabilityHandler) || type == typeof(SearchPublicProductsHandler);
             o.RegisterServicesFromAssemblyContaining<ArticleCapabilityHandler>();
         });
         Assert.True(builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment));
         Assert.True(AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment));
         await using var app = builder.Build();
+        // Test-only fault injector: exact named modes, local listener, before real auth.
+        // Never installed in the production API. No new endpoint, arbitrary config or SQL.
+        // The current persisted grant is removed AFTER token issuance and restored only
+        // after the denied request has completed, allowing the same token to be rechecked.
+        var faults = new ConcurrentDictionary<string, int>();
+        app.Use(async (http, next) =>
+        {
+            if (!http.Request.Headers.TryGetValue("X-T05-Fixture-Fault", out var value))
+            {
+                await next(http);
+                return;
+            }
+            Assert.Equal("/mcp/service", http.Request.Path.Value);
+            Assert.Equal("POST", http.Request.Method);
+            Assert.Equal(IPAddress.Loopback, http.Connection.RemoteIpAddress);
+            var fault = value.ToString();
+            Assert.True(fault is "publish-disabled" or "delegation-disabled" or "service-disabled" or "grant-revoked");
+            Assert.True(faults.TryAdd(fault, 1), "Fault repeated");
+            var setting = fault switch
+            {
+                "publish-disabled" => "ContentIntegration:PublishEnabled",
+                "delegation-disabled" => "ContentIntegration:DelegatedApprovalEnabled",
+                "service-disabled" => "AgentInterface:ServiceEnabled",
+                _ => null
+            };
+            await using var mutationScope = app.Services.CreateAsyncScope();
+            var manager = mutationScope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            object? application = null;
+            var permission = Permissions.Prefixes.Resource + resource;
+            if (setting is not null)
+            {
+                Assert.True(app.Configuration.GetValue<bool>(setting));
+                app.Configuration[setting] = "false";
+            }
+            else
+            {
+                application = await manager.FindByClientIdAsync(client);
+                Assert.NotNull(application);
+                var descriptor = new OpenIddictApplicationDescriptor();
+                await manager.PopulateAsync(descriptor, application!);
+                Assert.True(descriptor.Permissions.Remove(permission));
+                await manager.UpdateAsync(application!, descriptor);
+            }
+            try { await next(http); }
+            finally
+            {
+                if (setting is not null) app.Configuration[setting] = "true";
+                else
+                {
+                    var descriptor = new OpenIddictApplicationDescriptor();
+                    await manager.PopulateAsync(descriptor, application!);
+                    Assert.True(descriptor.Permissions.Add(permission));
+                    await manager.UpdateAsync(application!, descriptor);
+                }
+            }
+        });
         AgentInterfaceHosting.UseTransportGuard(app);
         app.UseAuthentication();
         app.UseAuthorization();
@@ -145,6 +221,8 @@ public sealed class StudioCrossRuntimeTests
                     [ServiceIdentityPolicies.ReadScope], resource));
                 await manager.CreateAsync(ServiceClientProvisioning.CreateDescriptor(legacy, secret,
                     [ServiceIdentityPolicies.ReadScope]));
+                await manager.CreateAsync(ServiceClientProvisioning.CreateDescriptor(foreign, secret,
+                    [ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope], resource));
             }
 
             var start = new ProcessStartInfo("node") {
@@ -163,6 +241,8 @@ public sealed class StudioCrossRuntimeTests
             start.Environment["T05_WIRE_CLIENT"] = client;
             start.Environment["T05_WIRE_READER"] = reader;
             start.Environment["T05_WIRE_LEGACY"] = legacy;
+            start.Environment["T05_WIRE_FOREIGN"] = foreign;
+            start.Environment["T05_WIRE_CATALOG"] = catalogTerm;
             start.Environment["T05_WIRE_SECRET"] = secret;
             start.Environment["T05_WIRE_EVIDENCE"] = Path.Combine(dir, "wire-evidence.json");
             using var child = Process.Start(start) ?? throw new InvalidOperationException("Node fixture did not start.");
@@ -183,7 +263,7 @@ public sealed class StudioCrossRuntimeTests
             await using var verify = new AppDbContext(dbOptions);
             var links = await verify.ArticleIntegrationLinks.Include(x => x.Blog)
                 .Where(x => x.ClientId == client).ToListAsync();
-            Assert.Equal(5, links.Count); // paused + tampered + expired + wrong key + accepted
+            Assert.Equal(16, links.Count); // 5 local denials, 10 server denials, 1 successful publication
             var link = Assert.Single(links.Where(x => x.PublishedAt.HasValue));
             Assert.Equal(1, links.Count(x => x.Blog.IsActive));
             Assert.All(links.Where(x => x.Id != link.Id), x =>
@@ -204,18 +284,23 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal(e.GetProperty("signatureHash").GetString(), link.ApprovalSignatureHash);
             Assert.Equal(keyId, link.ApprovalKeyId);
             Assert.Null(link.ApprovedBy);
-            Assert.Equal(4, e.GetProperty("publishRequests").GetInt32());
-            Assert.Equal(3, e.GetProperty("deniedRequests").GetInt32());
+            Assert.Equal(11, e.GetProperty("publishRequests").GetInt32());
+            Assert.Equal(10, e.GetProperty("deniedRequests").GetInt32());
+            Assert.Equal(4, faults.Count);
+            Assert.Equal(5, e.GetProperty("localDenials").GetInt32());
+            Assert.True(e.GetProperty("publicIsolation").GetBoolean());
+            Assert.True(e.GetProperty("tenantIsolation").GetBoolean());
+            Assert.True(e.GetProperty("sameTokenRestored").GetBoolean());
             Assert.Equal(1, e.GetProperty("successfulPublishRequests").GetInt32());
-            Assert.Equal(5, e.GetProperty("draftRequests").GetInt32());
+            Assert.Equal(16, e.GetProperty("draftRequests").GetInt32());
             var approval = new SignedArticleApproval(keyId, link.ExternalApprovalId, link.ExternalApproverId,
                 e.GetProperty("policyRevision").GetInt32(), e.GetProperty("draftVersion").GetString(),
                 e.GetProperty("issuedAt").GetInt64(), e.GetProperty("expiresAt").GetInt64(), null);
             var canonical = ArticleApprovalAuthority.Message(resource, link, link.PublishKey!, approval);
             Assert.Equal(e.GetProperty("canonicalHash").GetString(), Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant());
             Assert.Equal(origin + "/fa/blog/" + link.Blog.Slug, e.GetProperty("url").GetString());
-            Assert.Equal(0, await verify.ArticleIntegrationLinks.CountAsync(x => x.ClientId == reader || x.ClientId == legacy));
-            Console.WriteLine("T05 cross-runtime DB PASS: 5 drafts, 1 active article, 1 published ledger, identical canonical SHA-256");
+            Assert.Equal(0, await verify.ArticleIntegrationLinks.CountAsync(x => x.ClientId == reader || x.ClientId == legacy || x.ClientId == foreign));
+            Console.WriteLine("T05 cross-runtime DB PASS: 16 drafts, 1 active article, 1 published ledger, identical canonical SHA-256; 4 actual server fault transitions");
         }
         finally
         {

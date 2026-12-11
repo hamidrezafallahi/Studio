@@ -1,10 +1,11 @@
 // Deliberately outside the default test globs. Run only from the isolated C# CI host.
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, sign, constants } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
+import { hashPassword } from '@studio/security';
 import { hashContentRevision } from '@studio/domain';
 import { articleApprovalMessage, CONTENT_MCP_PROFILE, createSdkContentMcpSession, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
@@ -36,9 +37,10 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   assert.equal(origin, 'https://t05-wire.example.invalid:18443');
   const resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
   const clientId = env('T05_WIRE_CLIENT'), reader = env('T05_WIRE_READER'), legacy = env('T05_WIRE_LEGACY');
+  const foreign = env('T05_WIRE_FOREIGN'), catalogTerm = env('T05_WIRE_CATALOG');
   const keyId = env('T05_WIRE_KEY_ID'), keyPath = env('T05_WIRE_KEY'), secret = env('T05_WIRE_SECRET');
   const ca = await readFile(env('T05_WIRE_CERT'));
-  const allowedPaths = new Set(['/mcp/service', '/.well-known/oauth-protected-resource/mcp/service',
+  const allowedPaths = new Set(['/mcp', '/mcp/service', '/.well-known/oauth-protected-resource/mcp/service',
     '/.well-known/oauth-authorization-server/api/service-identity/', '/api/service-identity/token']);
   // Test-only TLS route: fixed synthetic hostname -> loopback. Normal application
   // public DNS/IP policy is NOT changed; certificate and hostname are still verified.
@@ -84,11 +86,24 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     post(issuer + 'token', new URLSearchParams({ grant_type: 'client_credentials', client_id: client,
       client_secret: secret, scope: scopes, ...(target ? { resource: target } : {}) }).toString(),
       { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' });
-  const rpc = (method: string, access?: string, params?: Row) =>
-    post(resource, JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }), {
+  const rpc = (method: string, access?: string, params?: Row, endpoint = resource) =>
+    post(endpoint, JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }), {
       'content-type': 'application/json', accept: 'application/json, text/event-stream',
       'mcp-protocol-version': '2025-11-25', ...(access ? { authorization: 'Bearer ' + access } : {}),
     });
+  const catalogList = await rpc('tools/list', undefined, undefined, origin + '/mcp');
+  assert.ok(catalogList.ok);
+  const publicTools = rpcResult(await catalogList.text(), catalogList.headers.get('content-type') ?? '')['tools'] as Row[];
+  assert.deepEqual(publicTools.map(t => t['name']), ['search_products']);
+  const search = await rpc('tools/call', undefined, { name: 'search_products', arguments: { query: catalogTerm, limit: 20 } }, origin + '/mcp');
+  assert.ok(search.ok);
+  const publicResult = rpcResult(await search.text(), search.headers.get('content-type') ?? '');
+  assert.notEqual(publicResult['isError'], true);
+  assert.ok(JSON.stringify(publicResult).includes(catalogTerm + '-visible'));
+  assert.ok(!JSON.stringify(publicResult).includes(catalogTerm + '-inactive'));
+  const publicDenied = await rpc('tools/call', undefined, { name: 'publish_article', arguments: {} }, origin + '/mcp');
+  const publicDeniedText = await publicDenied.text();
+  assert.ok(!publicDenied.ok || /"isError"\s*:\s*true|"error"\s*:/.test(publicDeniedText));
   assert.equal((await rpc('tools/list')).status, 401);
   assert.equal((await token(clientId, 'articles.read')).ok, false);
   assert.equal((await token(clientId, 'articles.read', origin + '/wrong')).ok, false);
@@ -107,16 +122,48 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   const forbidden = await rpc('tools/call', readToken, { name: 'publish_article', arguments: {} });
   const forbiddenText = await forbidden.text();
   assert.ok(!forbidden.ok || forbiddenText.includes('"isError":true') || forbiddenText.includes('"error"'));
-  console.log('T05 cross-runtime OAuth isolation PASS');
+  const foreignResponse = await token(foreign, 'articles.read articles.draft.write articles.publish', resource);
+  assert.ok(foreignResponse.ok);
+  const foreignToken = String((await foreignResponse.json() as Row)['access_token']);
+  const foreignList = await rpc('tools/list', foreignToken);
+  assert.ok(foreignList.ok);
+  const foreignTools = rpcResult(await foreignList.text(), foreignList.headers.get('content-type') ?? '')['tools'] as Row[];
+  assert.deepEqual(foreignTools.map(t => t['name']).sort(), ['content_health','create_article_draft','get_operation_status','publish_article']);
+  const workloadTokenPublic = await rpc('tools/list', foreignToken, undefined, origin + '/mcp');
+  assert.ok(workloadTokenPublic.ok);
+  assert.deepEqual((rpcResult(await workloadTokenPublic.text(), workloadTokenPublic.headers.get('content-type') ?? '')['tools'] as Row[]).map(t => t['name']), ['search_products']);
+  console.log('T05 cross-runtime OAuth and actual public catalog isolation PASS');
 
   let draftRequests = 0, publishRequests = 0, successfulPublishRequests = 0, deniedRequests = 0, operationRequests = 0;
-  let mode: 'pause' | 'tamper' | 'expired' | 'wrong-key' | 'lose' = 'pause';
+  const remoteDenials = ['tamper', 'expired', 'wrong-key', 'wrong-audience', 'publish-disabled',
+    'delegation-disabled', 'service-disabled', 'grant-revoked', 'foreign-client', 'remote-revision'] as const;
+  type Mode = typeof remoteDenials[number] | 'pause' | 'lose';
+  let mode: Mode = 'pause';
+  const observed = new Set<string>();
+  let sameTokenRestored = false;
+  let localDenials = 0;
+  let tenantIsolation = false;
+  const faultModes = new Set<Mode>(['publish-disabled','delegation-disabled','service-disabled','grant-revoked']);
+  const keyPem = await readFile(keyPath);
+  const bindingFor = (args: { article_id: number; idempotency_key: string }): ArticlePublishBinding => {
+    const draft = drafts.get(String(args.article_id));
+    assert.ok(draft);
+    return { origin, resource, client_id: clientId, article_id: String(args.article_id),
+      content_id: String(draft['content_id']), revision: Number(draft['revision']),
+      intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
+      snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']),
+      publish_key: String(args.idempotency_key), draft_version: String(draft['draft_version']), key_id: keyId };
+  };
   let hideReceipt = false;
   let afterDraft: (() => Promise<void>) | undefined;
   let actualEvidence: Row | undefined;
   const drafts = new Map<string, Row>();
   const fetch: CmsFetch = async (raw, init) => {
-    if (raw !== resource) return tls(raw, init);
+    if (raw !== resource) {
+      // Public endpoint is used only by the explicit independent probes above.
+      assert.notEqual(raw, origin + '/mcp');
+      return tls(raw, init);
+    }
     assert.equal(init.method, 'POST');
     const message = JSON.parse(String(init.body));
     const method = message.method;
@@ -128,12 +175,55 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       // Negative tests alter one signed field in the isolated test seam only.
       // No application code is changed, and the actual server must deny the request.
       if (mode === 'tamper') approval.signature = Buffer.alloc(256).toString('base64');
-      if (mode === 'expired') approval.expires_at = Math.floor(Date.now() / 1000) - 1;
+      const args = message.params.arguments.request;
+      if (mode === 'expired') {
+        approval.issued_at = Math.floor(Date.now() / 1000) - 100;
+        approval.expires_at = approval.issued_at + 90;
+        approval.signature = sign('sha256', articleApprovalMessage(bindingFor(args), approval),
+          { key: keyPem, padding: constants.RSA_PKCS1_PADDING }).toString('base64');
+      }
       if (mode === 'wrong-key') approval.key_id = 'untrusted-key';
-      init = { ...init, body: JSON.stringify(message) };
+      if (mode === 'wrong-audience') {
+        const { resource: _resource, ...legacyBinding } = bindingFor(args);
+        approval.signature = sign('sha256', articleApprovalMessage(legacyBinding, approval),
+          { key: keyPem, padding: constants.RSA_PKCS1_PADDING }).toString('base64');
+      }
+      const headers = new Headers(init.headers);
+      if (faultModes.has(mode)) headers.set('X-T05-Fixture-Fault', mode);
+      if (mode === 'foreign-client') {
+        headers.set('authorization', 'Bearer ' + foreignToken);
+        args.input.client_id = foreign;
+        const forbiddenOp = await rpc('tools/call', foreignToken, { name: 'get_operation_status',
+          arguments: { request: { operation_key: bindingFor(args).draft_key } } });
+        assert.ok(forbiddenOp.ok);
+        const opResult = rpcResult(await forbiddenOp.text(), forbiddenOp.headers.get('content-type') ?? '');
+        assert.equal(opResult['isError'], true);
+        assert.equal((opResult['structuredContent'] as Row)['status_code'], 404);
+      }
+      if (mode === 'remote-revision') args.input.revision += 1;
+      init = { ...init, headers, body: JSON.stringify(message) };
     }
     if (name === 'get_operation_status') operationRequests++;
     const response = await tls(raw, init);
+    if (name === 'publish_article' && (mode === 'service-disabled' || mode === 'grant-revoked')) {
+      assert.equal(response.status, 403);
+      // The persisted permission was restored by the fixture. The exact same token
+      // must work again without a new token exchange; expiry cannot explain denial.
+      const bearer = new Headers(init.headers).get('authorization')!;
+      assert.ok(bearer.startsWith('Bearer '));
+      let reuse = await rpc('tools/list', bearer.slice(7));
+      for (let attempt = 0; !reuse.ok && attempt < 20; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        reuse = await rpc('tools/list', bearer.slice(7));
+      }
+      assert.ok(reuse.ok);
+      const tools = rpcResult(await reuse.text(), reuse.headers.get('content-type') ?? '')['tools'] as Row[];
+      assert.equal(tools.length, 4);
+      if (mode === 'grant-revoked') sameTokenRestored = true;
+      observed.add(mode);
+      deniedRequests++;
+      return response;
+    }
     if (!name || !response.ok) return response;
     const body = await response.clone().text();
     const result = rpcResult(body, response.headers.get('content-type') ?? '');
@@ -147,7 +237,8 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     if (name === 'publish_article') {
       if (mode !== 'lose') {
         assert.equal(result['isError'], true);
-        assert.equal(envelope?.['status_code'], 403);
+        assert.equal(envelope?.['status_code'], mode === 'foreign-client' ? 404 : mode === 'remote-revision' ? 409 : 403);
+        observed.add(mode);
         deniedRequests++;
       } else {
         assert.notEqual(result['isError'], true);
@@ -232,8 +323,36 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       params: { ...params, intent_id: intent.id }, body: { decision: 'approved', payload_hash: intent.payload_hash } });
     const tick = () => h.studio.execution.tick({ worker: 'wire-ci' });
     const state = (id: string) => owner.ok('getIntent', { params: { ...params, intent_id: id } });
+    // Real second workspace + authenticated outsider, not a forged tenant context.
+    const otherWorkspace = randomUUID(), outsiderId = randomUUID();
+    const outsiderPassword = 'fixture-' + randomUUID();
+    const outsiderEmail = outsiderId + '@example.test';
+    const pwHash = await hashPassword(outsiderPassword);
+    await h.studio.deps.db.identity(async tx => {
+      await tx.query('INSERT INTO users (id, email, display_name, password_hash) VALUES ($1,$2,$3,$4)',
+        [outsiderId, outsiderEmail, 'Wire outsider', pwHash]);
+      await tx.query('INSERT INTO workspaces (id,name) VALUES ($1,$2)', [otherWorkspace,'Wire outsider']);
+      await tx.query("INSERT INTO memberships (workspace_id,user_id,role) VALUES ($1,$2,'owner')", [otherWorkspace,outsiderId]);
+    });
+    const outsider = h.client();
+    await outsider.ok('login', { body: { email: outsiderEmail, password: outsiderPassword } });
+    assert.equal(outsider.workspaceId, otherWorkspace);
+    const { brand: otherBrand } = await outsider.ok('createBrand', { params: { workspace_id: otherWorkspace },
+      body: { name: 'Unrelated tenant', industry_pack_id: 'web-services', is_sample: false } });
+    const foreignParams = outsider.brand(otherBrand.id);
     const first = await createIntent();
     assert.equal(first.state, 'awaiting_approval');
+    for (const p of [params, foreignParams]) {
+      const badRead = await outsider.call('getIntent', { params: { ...p, intent_id: first.id } });
+      assert.equal(badRead.status, 404);
+      const badApprove = await outsider.call('decideApproval', { params: { ...p, intent_id: first.id },
+        body: { decision: 'approved', payload_hash: first.payload_hash } });
+      assert.equal(badApprove.status, 404);
+    }
+    const invisible = await h.studio.deps.db.tenant({ workspaceId: otherWorkspace, brandId: otherBrand.id }, async tx =>
+      tx.query('SELECT id FROM content_items WHERE id = $1', [first.content_id]));
+    assert.equal(invisible.rows.length, 0);
+    tenantIsolation = true;
     await tick();
     assert.equal(draftRequests, 0);
     await approve(first);
@@ -244,10 +363,70 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     await tick();
     assert.equal(draftRequests, 1);
     assert.equal(publishRequests, 0);
+    assert.notEqual((await state(first.id)).state, 'succeeded');
+    localDenials++;
     afterDraft = undefined;
     const current = await owner.ok('getPolicy', { params });
     await owner.ok('updatePolicy', { params, body: { expected_revision: current.revision, paused: false } });
-    for (const failure of ['tamper', 'expired', 'wrong-key'] as const) {
+    // Four actual TOCTOU changes after remote draft creation. Restore test-only
+    // inputs after each worker tick; no production state or policy is bypassed.
+    const originalAuthority = env('STUDIO_CONTENT_APPROVAL_AUTHORITIES');
+    for (const failure of ['destination','revision','membership','policy-revision'] as const) {
+      const intent = await createIntent();
+      await approve(intent);
+      const before = draftRequests;
+      let mutated = false;
+      afterDraft = async () => {
+        if (failure === 'destination') {
+          const mapping = JSON.parse(originalAuthority);
+          mapping[conn.id].public_origin = 'https://other-destination.invalid';
+          process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = JSON.stringify(mapping);
+        } else if (failure === 'revision') {
+          await h.studio.deps.db.tenant(scope, async tx => {
+            const item = await contentRepo.getContentItem(tx, intent.content_id);
+            assert.ok(item);
+            const text = 'changed after approval';
+            await contentRepo.insertRevision(tx, { workspace_id: owner.workspaceId, brand_id: brand.id,
+              content_id: item.id, revision: 2, text, source_refs: [], claims: [],
+              qa_result: { status: 'pass', qa_version: 'fixture', checks: [] },
+              hash: hashContentRevision({ text, asset_ids: [], source_refs: [], claims: [] }),
+              generator: { kind: 'human', provider: 'fixture', role: null, prompt_version: null }, note: null, created_by: owner.session!.user.id });
+            assert.ok(await contentRepo.updateContentState(tx, item.id, item.version,
+              { state: item.state, current_revision: 2, qa_status: 'pass' }));
+          });
+        } else if (failure === 'membership') {
+          await h.studio.deps.db.identity(async tx => {
+            const removed = await tx.query('DELETE FROM memberships WHERE workspace_id=$1 AND user_id=$2',
+              [owner.workspaceId, owner.session!.user.id]);
+            assert.equal(removed.rowCount, 1);
+          });
+        } else {
+          const p = await owner.ok('getPolicy', { params });
+          await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'draft_only' } });
+        }
+        mutated = true;
+      };
+      try { await tick(); }
+      finally {
+        afterDraft = undefined;
+        process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = originalAuthority;
+        if (failure === 'membership' && mutated) await h.studio.deps.db.identity(async tx => {
+          await tx.query("INSERT INTO memberships (workspace_id,user_id,role) VALUES ($1,$2,'owner')",
+            [owner.workspaceId, owner.session!.user.id]);
+        });
+        if (failure === 'policy-revision' && mutated) {
+          const p = await owner.ok('getPolicy', { params });
+          await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'review_required' } });
+        }
+      }
+      assert.ok(mutated, 'Fixture mutation did not complete: ' + failure);
+      assert.equal(draftRequests, before + 1);
+      assert.equal(publishRequests, 0, 'Write attempted after ' + failure);
+      assert.notEqual((await state(intent.id)).state, 'succeeded');
+      localDenials++;
+    }
+    assert.equal(localDenials, 5);
+    for (const failure of remoteDenials) {
       mode = failure;
       const intent = await createIntent();
       await approve(intent);
@@ -255,32 +434,35 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       assert.notEqual((await state(intent.id)).state, 'succeeded');
       assert.equal(successfulPublishRequests, 0);
     }
-    assert.equal(publishRequests, 3);
-    assert.equal(deniedRequests, 3);
+    assert.equal(publishRequests, 10);
+    assert.equal(deniedRequests, 10);
+    assert.deepEqual([...observed].sort(), [...remoteDenials].sort());
+    assert.ok(sameTokenRestored);
     mode = 'lose';
     const intent = await createIntent();
     await approve(intent);
     await tick();
-    assert.equal(publishRequests, 4);
+    assert.equal(publishRequests, 11);
     assert.equal(successfulPublishRequests, 1);
     assert.equal((await state(intent.id)).state, 'unknown');
     hideReceipt = true;
     await tick();
     assert.equal((await state(intent.id)).state, 'unknown');
-    assert.equal(publishRequests, 4);
+    assert.equal(publishRequests, 11);
     hideReceipt = false;
     h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     const done = await state(intent.id);
     assert.equal(done.state, 'succeeded');
     assert.equal(done.result?.verification, 'reconciled');
-    assert.equal(publishRequests, 4);
-    assert.equal(draftRequests, 5);
+    assert.equal(publishRequests, 11);
+    assert.equal(draftRequests, 16);
     assert.ok(operationRequests >= 2);
     assert.ok(actualEvidence);
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
-      successfulPublishRequests, deniedRequests, operationRequests }), { mode: 0o600, flag: 'wx' });
-    console.log('T05 cross-runtime worker PASS: approval, pause, 3 server denials, lost commit response, reconciliation; no REST or repeated publication');
+      successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
+      publicIsolation: true, sameTokenRestored, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
+    console.log('T05 cross-runtime worker PASS: 5 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });
