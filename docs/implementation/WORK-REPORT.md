@@ -411,3 +411,7 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 ### 2026-12-11 — ChatGPT / GitHub connector — T05.2A
 - CMS protocol dispatch, OAuth/pinned HTTPS, strict draft receipt, connection form and OAuth metadata, mock tests and scoped CI. No schema migration. No T03/T04 branch edits.
 - Tests not run locally (Node22, git DNS unavailable); CI pending. Mock is not account evidence. Draft action not wired to worker; publication denied pending signed approval bridge. Next: review CI, then T05.2B and staging. See T05-STUDIO-CONTENT.md.
+
+### T05.2A — CI correction
+
+CI run 48789769156: Node 26.4.0, pnpm 11.9.0, frozen install and supply-chain checks passed. Typecheck failed on TS1294 (three constructor parameter properties incompatible with erasableSyntaxOnly) and TS2353 (autoSelectFamily not in HTTPS RequestOptions). Replaced parameter properties with explicit readonly fields and removed unsupported option; family: 4 and validated socket DNS lookup remain. Rechecked actual Luca audience and receipt fields against a9eecf9. No relaxation of tsconfig, tests, lockfile or security gates. Contract check and tests skipped by first failure; new CI pending.

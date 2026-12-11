@@ -46,8 +46,15 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions): Site {
 }
 
 class RemoteFailure extends Error {
-  constructor(readonly code: ErrorCode, readonly uncertain = false, readonly retryAfter: number | null = null) {
+  readonly code: ErrorCode;
+  readonly uncertain: boolean;
+  readonly retryAfter: number | null;
+
+  constructor(code: ErrorCode, uncertain = false, retryAfter: number | null = null) {
     super(code); // never include body, URL, token or remote exception text
+    this.code = code;
+    this.uncertain = uncertain;
+    this.retryAfter = retryAfter;
   }
 }
 

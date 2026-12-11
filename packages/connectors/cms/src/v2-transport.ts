@@ -31,7 +31,7 @@ export const pinnedHttps: CmsFetch = (input, init) => new Promise((resolve, reje
   const body = typeof init.body === 'string' ? init.body : undefined;
   if (body !== undefined) headers['content-length'] = String(Buffer.byteLength(body));
   const req = request(url, {
-    method: init.method ?? 'GET', headers, agent: false, family: 4, autoSelectFamily: false,
+    method: init.method ?? 'GET', headers, agent: false, family: 4,
     rejectUnauthorized: true,
     signal: init.signal ?? undefined,
     lookup(hostname, _options, callback) {
