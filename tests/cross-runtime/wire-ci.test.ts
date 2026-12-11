@@ -6,6 +6,7 @@ import { request } from 'node:https';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
 import { hashPassword } from '@studio/security';
+import pg from 'pg';
 import { hashContentRevision } from '@studio/domain';
 import { articleApprovalMessage, CONTENT_MCP_PROFILE, createSdkContentMcpSession, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
@@ -143,6 +144,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   let sameTokenRestored = false;
   let localDenials = 0;
   let tenantIsolation = false;
+  let unexpectedConnectorRequests = 0;
   const faultModes = new Set<Mode>(['publish-disabled','delegation-disabled','service-disabled','grant-revoked']);
   const keyPem = await readFile(keyPath);
   const bindingFor = (args: { article_id: number; idempotency_key: string }): ArticlePublishBinding => {
@@ -161,7 +163,11 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   const fetch: CmsFetch = async (raw, init) => {
     if (raw !== resource) {
       // Public endpoint is used only by the explicit independent probes above.
-      assert.notEqual(raw, origin + '/mcp');
+      if (raw === origin + '/mcp' || new URL(raw).origin !== origin ||
+          !allowedPaths.has(new URL(raw).pathname)) {
+        unexpectedConnectorRequests++;
+        throw Error('Unexpected connector path');
+      }
       return tls(raw, init);
     }
     assert.equal(init.method, 'POST');
@@ -371,6 +377,19 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     // Four actual TOCTOU changes after remote draft creation. Restore test-only
     // inputs after each worker tick; no production state or policy is bypassed.
     const originalAuthority = env('STUDIO_CONTENT_APPROVAL_AUTHORITIES');
+    // Simulate operator membership removal through the disposable schema owner.
+    // studio_app deliberately has no DELETE grant on workspace memberships.
+    const operatorMembershipChange = async (remove: boolean) => {
+      const db = new pg.Client({ connectionString: h.database.ownerUrl });
+      await db.connect();
+      try {
+        const changed = await db.query(remove
+          ? 'DELETE FROM memberships WHERE workspace_id=$1 AND user_id=$2'
+          : "INSERT INTO memberships (workspace_id,user_id,role) VALUES ($1,$2,'owner')",
+          [owner.workspaceId, owner.session!.user.id]);
+        assert.equal(changed.rowCount, 1);
+      } finally { await db.end(); }
+    };
     for (const failure of ['destination','revision','membership','policy-revision'] as const) {
       const intent = await createIntent();
       await approve(intent);
@@ -395,11 +414,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
               { state: item.state, current_revision: 2, qa_status: 'pass' }));
           });
         } else if (failure === 'membership') {
-          await h.studio.deps.db.identity(async tx => {
-            const removed = await tx.query('DELETE FROM memberships WHERE workspace_id=$1 AND user_id=$2',
-              [owner.workspaceId, owner.session!.user.id]);
-            assert.equal(removed.rowCount, 1);
-          });
+          await operatorMembershipChange(true);
         } else {
           const p = await owner.ok('getPolicy', { params });
           await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'draft_only' } });
@@ -410,10 +425,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       finally {
         afterDraft = undefined;
         process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = originalAuthority;
-        if (failure === 'membership' && mutated) await h.studio.deps.db.identity(async tx => {
-          await tx.query("INSERT INTO memberships (workspace_id,user_id,role) VALUES ($1,$2,'owner')",
-            [owner.workspaceId, owner.session!.user.id]);
-        });
+        if (failure === 'membership' && mutated) await operatorMembershipChange(false);
         if (failure === 'policy-revision' && mutated) {
           const p = await owner.ok('getPolicy', { params });
           await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'review_required' } });
@@ -459,6 +471,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.equal(draftRequests, 16);
     assert.ok(operationRequests >= 2);
     assert.ok(actualEvidence);
+    assert.equal(unexpectedConnectorRequests, 0);
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
