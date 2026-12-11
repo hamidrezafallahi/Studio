@@ -64,13 +64,15 @@ function statusError(response: Response, write: boolean, tokenExchange: boolean)
   const status = response.status;
   if (status === 429) {
     const raw = Number(response.headers.get('retry-after'));
-    return new RemoteFailure('RATE_LIMITED', false, Number.isFinite(raw) && raw > 0 ? Math.min(3600, Math.ceil(raw)) : 30);
+    // A gateway can rate-limit a response after a write was forwarded. Never assume
+    // a write was not committed just because a 429 was observed.
+    return new RemoteFailure('RATE_LIMITED', write, Number.isFinite(raw) && raw > 0 ? Math.min(3600, Math.ceil(raw)) : 30);
   }
   if (status >= 500 || (status >= 300 && status < 400))
     return new RemoteFailure('PROVIDER_UNAVAILABLE', write);
   if (status === 401 || (tokenExchange && [400, 403].includes(status))) return new RemoteFailure('AUTH_EXPIRED');
   if (status === 403) return new RemoteFailure('POLICY_DENIED');
-  if (status === 404) return new RemoteFailure('NOT_FOUND');
+  if (status === 404) return new RemoteFailure('NOT_FOUND', write);
   if (status === 409) return new RemoteFailure('CONFLICT', write);
   if ([400, 413, 415, 422].includes(status)) return new RemoteFailure('VALIDATION_FAILED');
   return new RemoteFailure('UNKNOWN_OUTCOME', write);

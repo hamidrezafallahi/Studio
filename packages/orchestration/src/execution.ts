@@ -982,9 +982,10 @@ export function createExecutionService(
     if (!intent || !connection) return { status: 'cancelled', outcome: 'missing' };
     if (intent.state !== 'executing' && intent.state !== 'unknown') return { status: 'succeeded', outcome: `noop:${intent.state}` };
 
+    const boundV2 = isContentV2(connection) || Boolean(intent.target['content_authority_binding']);
     let status: ConnectorResult;
     try {
-      if (intent.target['content_authority_binding'] && (!isContentV2(connection) ||
+      if (boundV2 && (!isContentV2(connection) || !intent.target['content_authority_binding'] ||
           intent.target['content_authority_binding'] !== destinationBinding(connection)))
         throw new StudioError('STALE_REVISION');
       status = await connections.guardedPort(connection).getOperationStatus({ ...connections.connectorContext(connection, call.trace_id),
@@ -1015,7 +1016,9 @@ export function createExecutionService(
         await recordSuccess(tx, call, fresh, status, 'reconciled');
         return { status: 'succeeded' as const, outcome: 'reconciled_succeeded' };
       }
-      if (status.status === 'failed' && status.error_code === 'NOT_FOUND') {
+      if (!boundV2 && status.status === 'failed' && status.error_code === 'NOT_FOUND') {
+        // Content API v2 always requires positive reconciliation evidence; even a
+        // future adapter returning NOT_FOUND must never automatically resend it.
         // ارائه‌دهنده هیچ ردی ندارد: اثبات عدم انتشار؛ ارسال دوباره با همان کلید پایدار امن است.
         const back = await transition(tx, fresh, 'reserved', {
           last_error: { code: 'UNKNOWN_OUTCOME', message_fa: 'ارائه‌دهنده ثبت این عملیات را تأیید نکرد؛ با همان کلید دوباره ارسال می‌شود.' },

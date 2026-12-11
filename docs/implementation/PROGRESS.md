@@ -85,3 +85,5 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **in_progress** — worker signed publication and reconciliation pilot, companion Luca PR; CI and staging pending. See T05-STUDIO-CONTENT.md.
 
 - T05.2B: T04.1 master synchronized; post-sync CI 20/20 passed. Security follow-up in Luca, staging/key isolation and independent review remain open; see T05-STUDIO-CONTENT.md.
+
+- T05.2B-R: follow-up security changes registered on T05 branch; targeted CI and independent reviewer pending. T05.2C uses isolated staging before any merge that can trigger deployment. T04.2 development remains separate.

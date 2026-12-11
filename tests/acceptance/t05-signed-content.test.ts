@@ -23,7 +23,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
   delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
   const drafts = new Map<string, Record<string, unknown>>();
   const publications = new Map<string, Record<string, unknown>>();
-  let tokenScopes: string[] = [], draftCalls = 0, publishCalls = 0, loseResponse = false;
+  let tokenScopes: string[] = [], draftCalls = 0, publishCalls = 0, loseResponse = false, hideReceipt = false;
   let beforeDraftResponse: (() => Promise<void>) | undefined;
   const fetch: CmsFetch = async (raw, init) => {
     const url = new URL(raw);
@@ -85,7 +85,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
       return Response.json(receipt);
     }
     const operation = url.pathname.split('/').pop()!;
-    return publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
+    return !hideReceipt && publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
   };
   let harness: Awaited<ReturnType<typeof createHarness>> | undefined;
   try {
@@ -150,6 +150,13 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
     await tick();
     assert.equal(publishCalls, 1);
     assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
+    // A temporary 404 after a committed publication is not proof of absence.
+    hideReceipt = true;
+    await tick();
+    assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
+    assert.equal(publishCalls, 1);
+    hideReceipt = false;
+    h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     const done = await owner.ok('getIntent', { params: { ...params, intent_id: second.id } });
     assert.equal(done.state, 'succeeded');
