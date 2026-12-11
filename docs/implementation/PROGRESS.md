@@ -114,3 +114,5 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2F — 2026-12-11
 Windows smoke 9/10 (symlink fixture EPERM; Linux CI passed). Linux target chosen; full Windows test optional. First security self-review F01–F04: capture validation, import hash binding/private workspace/identity, least-privilege restore and stronger quiescence checks. Targeted CI pending. Independent review remains required; no merge or T05 changes.
+
+- T04.2F first security review fixes passed [48810633313](https://github.com/hamidrezafallahi/Studio/actions/runs/48810633313) at be95727, 18/18, 0 failed/skipped. Windows full test optional (Linux target). Independent security review and Linux host/operational acceptance remain open. Evidence-only follow-up; no code change or merge.

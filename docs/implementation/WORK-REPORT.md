@@ -551,3 +551,6 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **بعدی:** validate targeted CI, independent review, then registry and Linux deployment acceptance; no merge without owner.
 
 - F follow-up: 48810176783 capture succeeded, focused 16/17 due missing readdir import. Corrected fixture, use in-memory age identity, reject high-bit USTAR numeric fields; integration negatives prepared transactions and unprivileged restore of postgres-owned object. Fresh CI pending.
+
+### 2026-12-11 — T04.2F security regression closure
+- Verified run 48810633313 on be95727: 17 focused + 1 full integration passed, no failed/skipped. Capture 1984ms, restore 2608ms synthetic. Earlier failed fixture import corrected. This follow-up documentation only; no new CI claimed on docs SHA. First self-review complete, independent reviewer and native Linux/operational acceptance pending; PR #5 remains draft. Next: independent review before any merge or T04.3 registry implementation. No production, T05, existing volumes or owner keys touched.
