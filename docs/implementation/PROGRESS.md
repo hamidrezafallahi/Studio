@@ -94,3 +94,6 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 
 - T05.ARCH.2B.1 **in_progress**: typed MCP profile, worker resource binding and fail-closed SDK seam committed; mock tests pending CI. SDK/lockfile, runtime composition, dashboard and real worker MCP acceptance remain. See [T05-MCP-CONNECTOR.md](T05-MCP-CONNECTOR.md).
+
+
+- T05.ARCH.2B.2 **in_progress / dependency gate pending** — isolated read-only candidate lock generation and ESM/audit preflight added on PR #4; no runtime/UI activation. 2.4.0 candidate only, 2.5.0 below seven-day threshold. See T05-MCP-CONNECTOR.md. Existing frozen CI and T04.2 unchanged.

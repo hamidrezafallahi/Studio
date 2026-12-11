@@ -1,0 +1,84 @@
+name: T05 MCP SDK dependency preflight
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/t05-mcp-sdk-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - run: npm install --global pnpm@11.9.0
+      - name: Verify published candidate and release age
+        run: |
+          mkdir -p "$RUNNER_TEMP/t05-sdk-review"
+          npm view @modelcontextprotocol/client time --json > "$RUNNER_TEMP/t05-sdk-review/client-time.json"
+          npm view @modelcontextprotocol/client@2.4.0 version license engines dependencies peerDependencies scripts dist --json > "$RUNNER_TEMP/t05-sdk-review/client-metadata.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const dir = process.env.RUNNER_TEMP + '/t05-sdk-review/';
+          const time = JSON.parse(readFileSync(dir+'client-time.json', 'utf8'));
+          const metadata = JSON.parse(readFileSync(dir+'client-metadata.json', 'utf8'));
+          assert.equal(metadata.version, '2.4.0');
+          assert.equal(metadata.license, 'Apache-2.0');
+          assert.ok(metadata.dist?.integrity?.startsWith('sha512-'));
+          assert.ok(Date.now() - Date.parse(time['2.4.0']) >= 7*24*60*60*1000, 'Candidate is too young or timestamp missing');
+          console.log('Candidate published:', time['2.4.0']);
+          console.log('Candidate integrity:', metadata.dist.integrity);
+          JS
+      - name: Generate candidate lock in disposable checkout only
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const workspace = readFileSync('pnpm-workspace.yaml', 'utf8');
+          assert.match(workspace, /^minimumReleaseAge: 10080$/m);
+          assert.ok(!workspace.includes('@modelcontextprotocol/client'));
+          assert.equal(workspace.split('catalog:\n').length, 2);
+          writeFileSync('pnpm-workspace.yaml', workspace.replace('catalog:\n', "catalog:\n  '@modelcontextprotocol/client': 2.4.0\n"));
+          const path = 'packages/connectors/cms/package.json';
+          const manifest = JSON.parse(readFileSync(path, 'utf8'));
+          assert.ok(!manifest.dependencies['@modelcontextprotocol/client']);
+          manifest.dependencies['@modelcontextprotocol/client'] = 'catalog:';
+          writeFileSync(path, JSON.stringify(manifest, null, 2)+'\n');
+          JS
+          pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+          review="$RUNNER_TEMP/t05-sdk-review"
+          cp pnpm-lock.yaml "$review/pnpm-lock.yaml"
+          cp pnpm-workspace.yaml "$review/pnpm-workspace.yaml"
+          cp packages/connectors/cms/package.json "$review/cms-package.json"
+          git diff -- pnpm-workspace.yaml packages/connectors/cms/package.json pnpm-lock.yaml > "$review/lock.diff"
+          sha256sum "$review/pnpm-lock.yaml"
+          cat "$review/lock.diff"
+      - name: Verify frozen candidate install (no dependency scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify actual client ESM package exports
+        run: |
+          cd packages/connectors/cms
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {Client, StreamableHTTPClientTransport} from '@modelcontextprotocol/client'; assert.equal(typeof Client,'function'); assert.equal(typeof StreamableHTTPClientTransport,'function'); console.log('SDK ESM import PASS')"
+      - name: Audit candidate
+        run: |
+          pnpm audit --json > "$RUNNER_TEMP/t05-sdk-review/audit.json"
+      - name: Collect dependency licenses
+        if: always()
+        run: |
+          pnpm licenses list --json > "$RUNNER_TEMP/t05-sdk-review/licenses.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t05-mcp-sdk-candidate-review
+          path: ${{ runner.temp }}/t05-sdk-review/
+          if-no-files-found: error
+          retention-days: 7
