@@ -70,3 +70,6 @@ See [DR runbook](../../docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md) and
 
 ### T04.2F review
 Linux backup/recovery workspace requires operator ownership and no group/other permissions. Capture validates strict USTAR/PGDMP before COMPLETE. Recovery validates both passes and uses an isolated non-superuser temporary import role (removed before acceptance). Owner Windows smoke 9/10, symlink fixture EPERM; full Windows drill optional for Linux deployment. Review gates remain open.
+
+## T05.T04-INTEGRATION — schema 0008 compatibility (2026-12-11)
+Combined branch extends the reviewed backup/restore contract to exact schema 0008, preserving 0007 asset rules and matching-checkout restore. Old 0007 bundles require the approved 0007 checkout, never automatic schema conversion. See current DR runbook and T05-MCP-SECURITY-REVIEW.md. Synthetic CI passed; independent combined review and operational acceptance still pending. No worker/API activation in recovery.
