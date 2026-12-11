@@ -45,3 +45,7 @@
 
 ## T03 provider refactor (2026-12-11)
 - **in_progress** — [T03-PROVIDER-REFACTOR.md](T03-PROVIDER-REFACTOR.md). First slice: Zernio direct vault input, optional generic account discovery port, OpenRouter free-router alias. Tests not run in GitHub connector session; pending local validation. M3 historical results unchanged; M3 model settings/paid/local/harness extension and M5 provider-neutral execution remain open. No live publish/spend.
+
+
+## T04 Linux/Docker deployment (2026-12-11)
+- **in_progress — design proposed only**; see [T04-DOCKER-DEPLOYMENT.md](T04-DOCKER-DEPLOYMENT.md). Baseline master 6f762ea; no Docker build, Linux smoke, migration, image publication or live call yet. Advances deployment portions of M8 without marking M8 complete. Independent infra first, final local/Codex/provider validation after T03. Next: T04.1 implementation on independent branch; no production promotion without tests and owner approval.

@@ -407,3 +407,14 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **آزمون:** اجرا نشد؛ تست واحد alias اضافه شد. Git clone از محیط محاسباتی به دلیل DNS ناموفق؛ GitHub connector برای خواندن و نوشتن کد استفاده شد.
 - **نتیجه:** partial / untested؛ بدون انتشار و هزینه. اتصال env قبلی همچنان سازگار است. UI انتخاب حساب و مسیر media/preview هنوز Zernio-specific است. تنظیمات AI در UI، مدل محلی، harness و paid کامل نشده‌اند.
 - **برش بعدی:** اجرای typecheck/contract check/تست‌های هدفمند، سپس migration + API/UI مدل و generic publishing lifecycle طبق [طرح T03](T03-PROVIDER-REFACTOR.md).
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.0 deployment design
+- **هدف برش:** بررسی master 6f762ea و طراحی استقرار Linux/Docker مستقل از T03، بدون تغییر کد اجرایی.
+- **فایل‌ها:** T04-DOCKER-DEPLOYMENT.md، PROGRESS.md، DECISIONS.md، WORK-REPORT.md.
+- **آزمون:** اجرا نشد؛ فقط بررسی سورس و مستندات. هیچ build، migration، فراخوانی مدل/انتشار، یا استقرار Linux انجام نشد.
+- **محیط:** GitHub connector، بررسی فایل‌ها و مستندات Docker/Next/PostgreSQL.
+- **نتیجه:** partial / design proposed؛ T04 و M8 باز هستند.
+- **شواهد:** طرح T04 با baseline commit و gateهای صریح.
+- **مانع:** محیط Linux مالک/دامنه/namespace/backup مقصد مشخص نشده؛ T03 هنوز آزموده و کامل نیست؛ سازگاری Chromium sandbox و image tags نیازمند تست واقعی است.
+- **برش بعدی:** T04.1 Dockerfile/Compose و bootstrap/migration/secret adapter مستقل، بعد از review طراحی. مستندات مشترک در rebase با T03 حفظ و تلفیق شوند.
