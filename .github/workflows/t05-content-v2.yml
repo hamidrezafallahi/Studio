@@ -5,6 +5,11 @@ on:
     paths:
       - 'packages/connectors/cms/**'
       - 'packages/orchestration/src/connections.ts'
+      - 'packages/orchestration/src/execution.ts'
+      - 'packages/orchestration/src/index.ts'
+      - 'packages/contracts/src/connector.ts'
+      - 'tests/support/harness.ts'
+      - 'tests/acceptance/t05-signed-content.test.ts'
       - 'apps/dashboard/src/app/(app)/b/**/connections/page.tsx'
       - '.github/workflows/t05-content-v2.yml'
 permissions:
@@ -12,7 +17,7 @@ permissions:
 jobs:
   contracts-and-cms:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,3 +28,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm contracts:check
       - run: node --test packages/connectors/cms/src/cms.contract.test.ts packages/connectors/cms/src/content-v2.test.ts
+      - run: node scripts/run-tests.ts --only tests/acceptance/t05-signed-content.test.ts

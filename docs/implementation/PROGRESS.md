@@ -48,3 +48,6 @@
 
 ## T05.2A (2026-12-11)
 - **in_progress** — [T05-STUDIO-CONTENT.md](T05-STUDIO-CONTENT.md). Explicit v2 OAuth CMS read probe and draft transport, no write capability exposed; CI pending. M4 live gate remains open.
+
+## T05.2B (2026-12-11)
+- **in_progress** — worker signed publication and reconciliation pilot, companion Luca PR; CI and staging pending. See T05-STUDIO-CONTENT.md.

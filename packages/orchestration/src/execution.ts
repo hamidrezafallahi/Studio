@@ -278,7 +278,7 @@ export function createExecutionService(
           binding.revision !== intent.content_revision || binding.content_hash !== intent.payload_hash) return null;
       const brand = await brands.load(tx, call.brand_id);
       const now = deps.now(), current = await currentHash(tx, intent.content_id);
-      if (brand.row.status !== 'active' || brand.policy.authority.paused || now >= intent.expires_at || now < intent.scheduled_at_utc ||
+      if (brand.row.is_sample || brand.row.status !== 'active' || brand.policy.authority.paused || now >= intent.expires_at || now < intent.scheduled_at_utc ||
           current.hash !== intent.payload_hash || current.revision !== intent.content_revision ||
           !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
       const decision = policyFor(brand, intent, SYSTEM_ACTOR);
@@ -477,7 +477,7 @@ export function createExecutionService(
       const capability = await capabilityUsable(tx, connection, actionType);
       const v2 = isContentV2(connection);
       const binding = v2 ? destinationBinding(connection) : null;
-      if (v2 && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample))
+      if (v2 && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample))
         throw new StudioError('VALIDATION_FAILED');
 
       let state: ActionState;
@@ -494,7 +494,7 @@ export function createExecutionService(
       } else {
         decision = policyFor(brand, draft, call.actor);
         if (decision.decision === 'deny') return { kind: 'denied' as const, decision };
-        reason = decision.reason;
+        reason = v2 && decision.decision === 'allow' ? 'REVIEW_REQUIRED' : decision.reason;
         state =
           decision.decision === 'allow' && !v2
             ? 'authorized'
@@ -984,6 +984,9 @@ export function createExecutionService(
 
     let status: ConnectorResult;
     try {
+      if (intent.target['content_authority_binding'] && (!isContentV2(connection) ||
+          intent.target['content_authority_binding'] !== destinationBinding(connection)))
+        throw new StudioError('STALE_REVISION');
       status = await connections.guardedPort(connection).getOperationStatus({ ...connections.connectorContext(connection, call.trace_id),
         ...(isContentV2(connection) ? { articleOperation: articleOperation(intent) } : {}) }, {
         action: intent.action_type,
@@ -1115,7 +1118,7 @@ export function createExecutionService(
       }
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection) return { kind: 'done', outcome: { status: 'cancelled', outcome: 'missing_connection' } };
-      if (isContentV2(connection)) {
+      if (isContentV2(connection) || intent.target['content_authority_binding']) {
         const binding = destinationBinding(connection);
         if (!binding || intent.target['content_authority_binding'] !== binding || intent.is_sample ||
             current.revision !== intent.content_revision) {

@@ -148,6 +148,7 @@ function publishedReceipt(row: Row, site: Site, draft: string, key: string, expe
       row['client_id'] !== site.clientId || row['draft_key'] !== draft || row['publish_key'] !== key ||
       typeof row['id'] !== 'string' || !/^[1-9][0-9]{0,9}$/.test(row['id']) ||
       !hash(row['snapshot_hash']) || !identifier(row['external_approval_id']) ||
+      typeof row['draft_version'] !== 'string' || !/^\d{1,20}$/.test(row['draft_version']) ||
       typeof row['published_at'] !== 'string' || !Number.isFinite(Date.parse(row['published_at'])) ||
       typeof row['url'] !== 'string' || row['url'].length > 2048 ||
       Object.entries(expected).some(([k, value]) => row[k] !== value)) return unknown();

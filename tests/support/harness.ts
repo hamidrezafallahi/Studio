@@ -230,6 +230,7 @@ export async function createHarness(
     browserPath?: string;
     ffmpegPath?: string;
     zernioFetch?: ZernioFetch;
+    cmsFetch?: (input: string, init: RequestInit) => Promise<Response>;
     zernioEnv?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<Harness> {
@@ -272,6 +273,7 @@ export async function createHarness(
     faults,
     telegramFetch: telegram.fetch,
     telegramApiOrigin: 'https://telegram.example.invalid',
+    cmsFetch: options.cmsFetch ?? (async () => new Response('{}', { status: 503 })),
     zernioEnv: options.zernioEnv ?? {},
     zernioFetch:
       options.zernioFetch ??

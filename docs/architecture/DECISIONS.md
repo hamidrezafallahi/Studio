@@ -69,3 +69,5 @@ ADR-036 (accepted direction; implementation in progress): Zernio is one publishi
 
 ## T05.2A — site-owned capabilities (2026-12-11)
 ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
+
+ADR-038: explicit human approval plus per-client independent signature for the content v2 publish pilot. Operator-provisioned connection/destination binding, no model signing capability, no downgrade to site-admin or v1. See T05-STUDIO-CONTENT.md.

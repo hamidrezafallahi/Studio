@@ -1,0 +1,165 @@
+/** Real disposable Studio DB/worker + injected remote HTTP; never a live site. */
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomUUID, verify, constants } from 'node:crypto';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { it } from 'node:test';
+import { contentRepo } from '@studio/data';
+import { hashContentRevision } from '@studio/domain';
+import { articleApprovalMessage, CONTENT_PROTOCOL, type CmsFetch } from '@studio/connector-cms';
+import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
+import { createHarness, newKey } from '../support/harness.ts';
+
+it('T05 signed publication requires actual approval, rechecks policy, and reconciles without resending', async () => {
+  const origin = 'https://t05.example.invalid', clientId = 'studio-test', keyId = 'fixture-key';
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = await mkdtemp(join(tmpdir(), 't05-approval-test-'));
+  const keyPath = join(dir, 'test-private.pem');
+  await writeFile(keyPath, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const oldOrigins = process.env['STUDIO_CONTENT_V2_ORIGINS'];
+  const oldAuthorities = process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+  process.env['STUDIO_CONTENT_V2_ORIGINS'] = origin;
+  delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+  const drafts = new Map<string, Record<string, unknown>>();
+  const publications = new Map<string, Record<string, unknown>>();
+  let tokenScopes: string[] = [], draftCalls = 0, publishCalls = 0, loseResponse = false;
+  let beforeDraftResponse: (() => Promise<void>) | undefined;
+  const fetch: CmsFetch = async (raw, init) => {
+    const url = new URL(raw);
+    assert.equal(url.origin, origin);
+    assert.equal(init.redirect, 'error');
+    if (url.pathname === '/api/service-identity/token') {
+      const form = new URLSearchParams(String(init.body));
+      assert.equal(form.get('client_secret'), 'fixture-secret');
+      assert.equal(form.get('client_id'), clientId);
+      tokenScopes = String(form.get('scope')).split(' ');
+      return Response.json({ access_token: 'fixture-token', token_type: 'Bearer', expires_in: 300 });
+    }
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-token');
+    if (url.pathname === '/api/service-identity/me')
+      return Response.json({ client_id: clientId, audience: 'luca-content-api', scopes: tokenScopes });
+    if (url.pathname === '/api/content/v2/health')
+      return Response.json({ ok: true, protocol: CONTENT_PROTOCOL, site_label: 'mock',
+        scopes: tokenScopes, draft_configured: true, media_supported: false, approval_mode: 'signed_v1',
+        approval_key_id: keyId, publish_enabled: true });
+    const key = new Headers(init.headers).get('idempotency-key') ?? '';
+    if (url.pathname === '/api/content/v2/articles') {
+      draftCalls++;
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.status, 'draft');
+      assert.match(key, /^draft-[a-f0-9]{64}$/);
+      if (!drafts.has(key)) drafts.set(key, { id: String(drafts.size + 1), client_id: clientId,
+        protocol: CONTENT_PROTOCOL, status: 'draft', draft_key: key, publish_key: null, published_at: null,
+        url: null, content_id: body.content_id, revision: body.revision, intent_id: body.intent_id,
+        content_hash: body.content_hash, snapshot_hash: 'b'.repeat(64), draft_version: '12345678901234567' });
+      await beforeDraftResponse?.();
+      return Response.json(drafts.get(key));
+    }
+    const match = /^\/api\/content\/v2\/articles\/(\d+)\/publish$/.exec(url.pathname);
+    if (match) {
+      publishCalls++;
+      assert.match(key, /^publish-[a-f0-9]{64}$/);
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      const draft = [...drafts.values()].find(d => d['id'] === match[1]);
+      assert.ok(draft);
+      const approval = body['approval'] as SignedArticleApproval;
+      const binding: ArticlePublishBinding = {
+        origin, client_id: clientId, article_id: String(draft['id']), content_id: String(draft['content_id']),
+        revision: Number(draft['revision']), intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
+        snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']), publish_key: key,
+        draft_version: String(draft['draft_version']), key_id: keyId,
+      };
+      assert.equal(body['content_hash'], binding.content_hash);
+      assert.equal(body['snapshot_hash'], binding.snapshot_hash);
+      assert.equal(approval.key_id, keyId);
+      assert.ok(approval.expires_at > approval.issued_at && approval.expires_at - approval.issued_at <= 90);
+      assert.ok(verify('sha256', articleApprovalMessage(binding, approval),
+        { key: keys.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(approval.signature, 'base64')));
+      assert.equal(verify('sha256', articleApprovalMessage({ ...binding, origin: 'https://other.invalid' }, approval),
+        keys.publicKey, Buffer.from(approval.signature, 'base64')), false);
+      const receipt = { ...draft, status: 'published', publish_key: key, external_approval_id: approval.approval_id,
+        published_at: new Date().toISOString(), url: origin + '/fa/blog/fixture-article' };
+      publications.set(key, receipt);
+      if (loseResponse) throw new Error('test lost response after commit');
+      return Response.json(receipt);
+    }
+    const operation = url.pathname.split('/').pop()!;
+    return publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
+  };
+  let harness: Awaited<ReturnType<typeof createHarness>> | undefined;
+  try {
+    harness = await createHarness({ cmsFetch: fetch });
+    const h = harness;
+    const owner = await h.owner();
+    const brand = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },
+      body: { name: 'T05 fixture', industry_pack_id: 'web-services', is_sample: false } });
+    const params = owner.brand(brand.id), scope = { workspaceId: owner.workspaceId, brandId: brand.id };
+    const policy = await owner.ok('getPolicy', { params });
+    await owner.ok('updatePolicy', { params, body: { expected_revision: policy.revision, mode: 'review_required' } });
+    const conn = await owner.ok('createConnection', { params, body: { provider: 'cms', secret: 'fixture-secret',
+      config: { protocol: CONTENT_PROTOCOL, base_url: origin, client_id: clientId } } });
+    assert.equal(conn.capabilities.find(c => c.action === 'article_publish')?.status, 'needs_access');
+    process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = JSON.stringify({ [conn.id]: {
+      origin, public_origin: origin, client_id: clientId, key_id: keyId, private_key_path: keyPath,
+    } });
+    const tested = await owner.ok('testConnection', { params: { ...params, connection_id: conn.id } });
+    assert.equal(tested.capabilities.find(c => c.action === 'article_publish')?.reason_code, 'FIRST_LIVE_AUTHORIZED');
+    async function createIntent() {
+      const id = await h.studio.deps.db.tenant(scope, async tx => {
+        const actor = owner.session!.user.id;
+        const item = await contentRepo.insertContentItem(tx, { workspace_id: owner.workspaceId, brand_id: brand.id,
+          schedule_entry_id: null, channel: 'website', format: 'article', pillar: 'education', title_fa: 'Fixture',
+          state: 'ready_for_review', is_sample: false, scheduled_at_utc: h.clock.now.toISOString(), created_by: actor });
+        const text = JSON.stringify({ slug: 'fixture-' + randomUUID(), translations: { fa: { title: 'عنوان',
+          intro: '<p>intro</p>', body: '<p>body</p>', conclusion: '<p>end</p>', excerpt: 'excerpt',
+          meta_description: 'description', meta_keywords: 'keywords' }, en: null } });
+        await contentRepo.insertRevision(tx, { workspace_id: owner.workspaceId, brand_id: brand.id,
+          content_id: item.id, revision: 1, text, source_refs: [], claims: [],
+          qa_result: { status: 'pass', qa_version: 'fixture', checks: [] },
+          hash: hashContentRevision({ text, asset_ids: [], source_refs: [], claims: [] }),
+          generator: { kind: 'human', provider: 'fixture', role: null, prompt_version: null }, note: null, created_by: actor });
+        await contentRepo.updateContentState(tx, item.id, item.version, { state: 'ready_for_review', current_revision: 1, qa_status: 'pass' });
+        return item.id;
+      });
+      return owner.ok('createPublishIntent', { params: { ...params, content_id: id },
+        body: { connection_id: conn.id, idempotency_key: newKey(), scheduled_at_utc: h.clock.now.toISOString() } });
+    }
+    const approve = (intent: { id: string; payload_hash: string }) => owner.ok('decideApproval', {
+      params: { ...params, intent_id: intent.id }, body: { decision: 'approved', payload_hash: intent.payload_hash } });
+    const tick = () => h.studio.execution.tick({ worker: 't05-test' });
+    const first = await createIntent();
+    assert.equal(first.state, 'awaiting_approval');
+    await tick();
+    assert.equal(draftCalls, 0);
+    await approve(first);
+    // Pause after the draft POST but before signing. No publish POST allowed.
+    beforeDraftResponse = async () => {
+      const current = await owner.ok('getPolicy', { params });
+      await owner.ok('updatePolicy', { params, body: { expected_revision: current.revision, paused: true } });
+    };
+    await tick();
+    assert.equal(draftCalls, 1);
+    assert.equal(publishCalls, 0);
+    beforeDraftResponse = undefined;
+    const current = await owner.ok('getPolicy', { params });
+    await owner.ok('updatePolicy', { params, body: { expected_revision: current.revision, paused: false } });
+    const second = await createIntent();
+    await approve(second);
+    loseResponse = true;
+    await tick();
+    assert.equal(publishCalls, 1);
+    assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
+    await tick();
+    const done = await owner.ok('getIntent', { params: { ...params, intent_id: second.id } });
+    assert.equal(done.state, 'succeeded');
+    assert.equal(done.result?.verification, 'reconciled');
+    assert.equal(publishCalls, 1);
+    assert.equal(publications.size, 1);
+  } finally {
+    if (harness) await harness.close();
+    if (oldOrigins === undefined) delete process.env['STUDIO_CONTENT_V2_ORIGINS']; else process.env['STUDIO_CONTENT_V2_ORIGINS'] = oldOrigins;
+    if (oldAuthorities === undefined) delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES']; else process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = oldAuthorities;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

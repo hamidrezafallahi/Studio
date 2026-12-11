@@ -1,7 +1,7 @@
 import { ModelGateway, createOpenRouterProvider, templateProvider, type ModelProvider } from '@studio/ai';
 import { loadCapabilityRegister, loadIndustryPacks, summarizePack, type RuntimeConfig } from '@studio/config';
 import { ConnectorRegistry } from '@studio/connectors';
-import { createCmsConnector } from '@studio/connector-cms';
+import { createCmsConnector, type CmsFetch } from '@studio/connector-cms';
 import { createFakeConnector, FakeProviderState } from '@studio/connector-fake';
 import { createTelegramApi, type TelegramFetch } from '@studio/connector-telegram';
 import { createZernioConnector, type ZernioFetch } from '@studio/connector-zernio';
@@ -113,6 +113,8 @@ export interface StudioOptions {
   telegramApiOrigin?: string;
   /** فقط آزمون: fetch زرنیو (گواه انتشار زنده نیست). بدون آن در آزمون تماس شبکه نباید رخ دهد. */
   zernioFetch?: ZernioFetch;
+  /** Test-only CMS transport injection, not account evidence. */
+  cmsFetch?: CmsFetch;
   zernioEnv?: NodeJS.ProcessEnv;
 }
 
@@ -137,7 +139,7 @@ export function createStudioFromConfig(options: StudioOptions): Studio {
   const connectors = new ConnectorRegistry();
   connectors.register(createFakeConnector(options.fakeState ?? new FakeProviderState()));
   // CMS اختصاصی: adapter اجرایی است ولی بدون آزمون حساب verified نیست (mock در آزمون‌ها گواه زنده نیست).
-  connectors.register(createCmsConnector());
+  connectors.register(createCmsConnector({ fetch: options.cmsFetch }));
   connectors.register(
     createZernioConnector({
       fetch: options.zernioFetch,
