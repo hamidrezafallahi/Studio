@@ -7,7 +7,7 @@ import { stableOpen,readStable,hashOpened } from './backup-stable-file.mjs';
 import { checkFreeBytes,checkSize,MAX_PAYLOAD,RESERVE,recoveryRequired } from './backup-limits.mjs';
 import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped } from './backup-recovery-journal.mjs';
 import { expectedAssets,assetArchiveVerifier } from './backup-assets.mjs';
-import { normalizeSchema } from './backup-schema-security.mjs';
+import { normalizeSchema,assertReviewedMigrationHistory,assertArticleCommitmentContract } from './backup-schema-security.mjs';
 
 test('stable descriptor detects replacement/in-place mutation and rejects linked input',async t=>{
   const root=await mkdtemp(join(tmpdir(),'studio-stable-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -70,4 +70,12 @@ test('CI and current runbook retain the narrow recovery gate contract',async()=>
   const runbook=await readFile(new URL('docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md',root),'utf8');
   for(const entry of ['BACKUP_COMPLETED','RESTORE_VERIFIED','QUARANTINE_STOP_FAILED','--stop-interrupted','APPROVED_RECIPIENT_SHA256','INVENTORY_SHA256','--disposable-only','--maintenance-confirmed','operational_acceptance:false','NOLOGIN','No automatic replay'])
     assert.ok(runbook.includes(entry),'missing operational contract: '+entry);
+});
+
+test('0008 structural receipt guard rejects unsupported schemas and missing or invalid markers',async()=>{
+  await assert.rejects(assertReviewedMigrationHistory([{version:'0007'}]),/reviewed schema 0008/);
+  await assert.rejects(assertReviewedMigrationHistory([{version:'0009'}]),/reviewed schema 0008/);
+  await assert.rejects(assertArticleCommitmentContract(async()=> '0','synthetic'),/trigger missing or disabled/);
+  await assert.rejects(assertArticleCommitmentContract(async(_pg,sql)=>sql.includes('pg_trigger')?'1':'1','synthetic'),/Invalid stored article receipt commitment/);
+  await assertArticleCommitmentContract(async(_pg,sql)=>sql.includes('pg_trigger')?'1':'0','synthetic');
 });

@@ -176,19 +176,27 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   try{await assert.rejects(backupStaging(options),/Asset checksum or byte size mismatch/);}
   finally{docker(['run','--rm','-i','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','cat >"/var/lib/studio/assets/$1"','sh',key],{input:fixture.bytes});}
   assert.deepEqual(await readdir(out),[]);
+  // The actual source migration checksums and enabled receipt trigger are gates.
+  query(pg,"UPDATE schema_migrations SET checksum=repeat('0',64) WHERE version='0008'");
+  try{await assert.rejects(backupStaging(options),/migration history differs/);}
+  finally{query(pg,"UPDATE schema_migrations SET checksum='"+fixture.migrations.at(-1).checksum+"' WHERE version='0008'");}
+  query(pg,'ALTER TABLE action_intents DISABLE TRIGGER action_intents_receipt_write_once');
+  try{await assert.rejects(backupStaging(options),/write-once trigger missing or disabled/);}
+  finally{query(pg,'ALTER TABLE action_intents ENABLE TRIGGER action_intents_receipt_write_once');}
+  assert.deepEqual(await readdir(out),[]);
   const captureStarted=Date.now();
   const dir=await backupStaging(options);
   console.log('Synthetic capture ms: '+(Date.now()-captureStarted));
   const decrypt=name=>execFileSync('age',['-d','-i',identity,join(dir,name+'.age')],{maxBuffer:16*1024*1024});
   const envelope=JSON.parse(decrypt('manifest.json'));
-  assert.equal(envelope.manifest.metadata.schema_version,'0007');
+  assert.equal(envelope.manifest.metadata.schema_version,'0008');
   assert.equal(envelope.capture.source_project,project);
   assert.match(envelope.capture.runtime_image_id,/^sha256:[a-f0-9]{64}$/);
   const dump=decrypt('database.dump'), assets=decrypt('assets.tar');
   const plain=join(root,'synthetic-plain'); await mkdir(plain);
   await writeFile(join(plain,'database.dump'),dump);
   await writeFile(join(plain,'assets.tar'),assets);
-  await verifyManifest(plain,envelope.manifest,{source_commit:options.sourceCommit,schema_version:'0007'});
+  await verifyManifest(plain,envelope.manifest,{source_commit:options.sourceCommit,schema_version:'0008'});
   const toc=docker(['exec','-i','--user','postgres',pg,'pg_restore','--list'],{input:dump,encoding:'utf8'});
   assert.match(toc,/secret_vault/);
   const text=docker(['run','--rm','-i','--network','none','--entrypoint','/bin/tar','postgres:18','-xOf','-','./fixture.txt'],{input:assets,encoding:'utf8'});
@@ -198,8 +206,8 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot,{mode:0o700});
   const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
   const recoveryOptions=async bundle=>{
-    const {record:inventory,pin:inventoryPin}=await inventoryCandidate(bundle,{sourceCommit:options.sourceCommit,schemaVersion:'0007',recipientPin,custodyId:'synthetic'});
-    return {bundle,identity,workspaceRoot,inventory,inventoryPin,recipientPin,manifestSha256:inventory.manifest_sha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'};
+    const {record:inventory,pin:inventoryPin}=await inventoryCandidate(bundle,{sourceCommit:options.sourceCommit,schemaVersion:'0008',recipientPin,custodyId:'synthetic'});
+    return {bundle,identity,workspaceRoot,inventory,inventoryPin,recipientPin,manifestSha256:inventory.manifest_sha256,sourceCommit:options.sourceCommit,schemaVersion:'0008'};
   };
   const restoreStarted=Date.now();
   const restored=await restoreDisposable(await recoveryOptions(dir));
