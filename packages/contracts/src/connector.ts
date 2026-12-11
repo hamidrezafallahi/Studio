@@ -229,6 +229,8 @@ export interface ConnectorContext {
   /** Worker-only callbacks: never populated from user/model JSON. */
   readonly authorizeArticlePublish?: (binding: ArticlePublishBinding) => Promise<SignedArticleApproval | null>;
   readonly articleOperation?: Pick<ArticlePublishBinding, 'intent_id' | 'content_id' | 'revision' | 'content_hash'>;
+  /** Durable worker-only SHA-256 of exact expected publication receipt; absent for pre-upgrade intents. */
+  readonly articleReceiptHash?: string;
   /**
    * خواندن بایت دارایی از فروشگاه مستأجر. مسیر فایل سیستم پذیرفته نمی‌شود.
    * نبود دارایی یا برند دیگر باید null برگردد، نه فایل خارج از محدوده.

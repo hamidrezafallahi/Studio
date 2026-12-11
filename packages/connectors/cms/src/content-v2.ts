@@ -5,7 +5,7 @@ import { StudioError } from '@studio/contracts';
 import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
 import type { CmsConnectorOptions } from './index.ts';
 import { pinnedHttps } from './v2-transport.ts';
-import { readArticleAuthority, articleOperationKey, type ArticleAuthority } from './approval.ts';
+import { readArticleAuthority, articleOperationKey, articleReceiptHash, type ArticleAuthority } from './approval.ts';
 import type { ArticlePublishBinding } from '@studio/contracts';
 import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_TOOLS,
   isApprovedMcpMetadata, readMcpEnvelope, resourceOnlyMcpFetch, type ContentMcpSession,
@@ -355,6 +355,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
           id: binding.article_id, content_id: binding.content_id, revision: binding.revision,
           intent_id: binding.intent_id, content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash,
           draft_version: binding.draft_version, external_approval_id: approval.approval_id,
+          url: site.authority.public_origin + '/fa/blog/' + String(body['slug']),
         });
       } catch (error) { return mapFailure(error); }
       finally { await session?.close().catch(() => undefined); }
@@ -362,7 +363,9 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
     async getOperationStatus(ctx, input: OperationQuery) {
       const wantsPublish = input.action === 'article_publish';
       if (input.action !== 'draft_write' && !wantsPublish) return failed('UNSUPPORTED_CAPABILITY');
-      if (wantsPublish && !ctx.articleOperation) return failed('UNSUPPORTED_CAPABILITY');
+      // No positive receipt without the pre-dispatch commitment. Old or pre-sign
+      // crashes remain unknown/manual; never infer or recreate evidence from a remote reply.
+      if (wantsPublish && (!ctx.articleOperation || !hash(ctx.articleReceiptHash))) return unknown();
       let session: ContentMcpSession | undefined;
       try {
         const site = readConfig(ctx, options, profile);
@@ -374,6 +377,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         const operationKey = wantsPublish ? articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish') : key;
         const row = site.resource ? await callMcp(site, session!, 'get_operation_status', { request: { operation_key: operationKey } })
           : await get(ctx, site, '/api/content/v2/operations/' + operationKey, access);
+        if (wantsPublish && articleReceiptHash(row) !== ctx.articleReceiptHash) return unknown();
         const receipt = wantsPublish
           ? publishedReceipt(row, site, key, operationKey, { ...ctx.articleOperation })
           : draftReceipt(row, site, key);

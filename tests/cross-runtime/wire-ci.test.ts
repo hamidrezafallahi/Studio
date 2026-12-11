@@ -157,6 +157,8 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       publish_key: String(args.idempotency_key), draft_version: String(draft['draft_version']), key_id: keyId };
   };
   let hideReceipt = false;
+  let contradictReceipt = false;
+  let contradictoryReceipts = 0;
   let afterDraft: (() => Promise<void>) | undefined;
   let actualEvidence: Row | undefined;
   const drafts = new Map<string, Row>();
@@ -272,6 +274,17 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
           canonicalHash: digest(articleApprovalMessage(binding, approval)) };
         // At this point the actual C# handler returned its committed receipt.
         throw Error('Isolated response loss after actual commit');
+      }
+    }
+    if (name === 'get_operation_status' && contradictReceipt && envelope?.['status_code'] === 200) {
+      // Preserve actual server status/identity/keys but contradict the exact draft
+      // identity in a well-shaped response; must not be recorded as success.
+      const payload = envelope['payload'] as Row;
+      if (payload['status'] === 'published') {
+        contradictoryReceipts++;
+        return Response.json({ jsonrpc: '2.0', id: message.id, result: {
+          ...result, structuredContent: { ...envelope, payload: { ...payload, id: '2147483647' } },
+        } });
       }
     }
     if (name === 'get_operation_status' && hideReceipt) {
@@ -462,6 +475,13 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.equal((await state(intent.id)).state, 'unknown');
     assert.equal(publishRequests, 11);
     hideReceipt = false;
+    contradictReceipt = true;
+    h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
+    await tick();
+    assert.equal(contradictoryReceipts, 1);
+    assert.equal((await state(intent.id)).state, 'unknown');
+    assert.equal(publishRequests, 11);
+    contradictReceipt = false;
     h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     const done = await state(intent.id);
@@ -475,7 +495,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
-      publicIsolation: true, sameTokenRestored, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
+      publicIsolation: true, sameTokenRestored, contradictoryReceipts, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
     console.log('T05 cross-runtime worker PASS: 5 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });

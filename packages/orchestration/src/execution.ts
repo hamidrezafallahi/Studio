@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
-import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval } from '@studio/connector-cms';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
@@ -271,7 +271,8 @@ export function createExecutionService(
     return deps.db.tenant(scopeOf(call), async tx => {
       const intent = await executionRepo.getIntent(tx, original.id, true);
       if (!intent || intent.state !== 'executing' || intent.is_sample || intent.action_type !== 'article_publish' ||
-          intent.channel !== 'website' || intent.format !== 'article' || intent.version !== original.version) return null;
+          intent.channel !== 'website' || intent.format !== 'article' || intent.version !== original.version ||
+          Object.hasOwn(intent.target, 'article_receipt_hash')) return null;
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection || connection.status !== 'active' || !isContentV2(connection)) return null;
       const authority = contentAuthority(connection), target = destinationBinding(connection);
@@ -295,7 +296,23 @@ export function createExecutionService(
       if (!workspaceRole) return null;
       const role = workspaceRole === 'owner' ? workspaceRole : await brandRepo.findBrandMembership(tx, intent.brand_id, approval.approver_id);
       if (role !== 'owner' && role !== 'reviewer') return null;
-      return signArticleApproval(authority, binding, approval, now);
+      // Commit the exact expected receipt before a signature can leave this transaction.
+      // No token, private key or signature stored. The immutable intent's approved
+      // source determines the exact public URL; never take it from a remote receipt.
+      let slug: unknown;
+      try { slug = JSON.parse(current.text)?.slug; } catch { return null; }
+      if (typeof slug !== 'string' || slug.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+      const signed = await signArticleApproval(authority, binding, approval, now);
+      if (!signed) return null;
+      const receiptHash = articleReceiptHash({ id: binding.article_id, snapshot_hash: binding.snapshot_hash,
+        draft_version: binding.draft_version, external_approval_id: signed.approval_id,
+        url: authority.public_origin + '/fa/blog/' + slug });
+      const committed = await tx.query(
+        `UPDATE action_intents SET target = jsonb_set(target, '{article_receipt_hash}', to_jsonb($2::text)), version = version + 1
+          WHERE id = $1 AND state = 'executing' AND version = $3 AND NOT (target ? 'article_receipt_hash')`,
+        [intent.id, receiptHash, intent.version]);
+      if (committed.rowCount !== 1) return null;
+      return signed;
     });
   }
 
@@ -673,7 +690,7 @@ export function createExecutionService(
     return deps.db.tenant(scopeOf(call), async (tx) => {
       let intent = await executionRepo.getIntent(tx, intentId, true);
       if (!intent) throw notFound('قصد اجرا');
-      if (intent.state !== 'failed') {
+      if (intent.state !== 'failed' || Object.hasOwn(intent.target, 'article_receipt_hash')) {
         throw new StudioError('INVALID_TRANSITION', {
           message_fa:
             intent.state === 'unknown'
@@ -994,7 +1011,8 @@ export function createExecutionService(
           intent.target['content_authority_binding'] !== destinationBinding(connection)))
         throw new StudioError('STALE_REVISION');
       status = await connections.guardedPort(connection).getOperationStatus({ ...connections.connectorContext(connection, call.trace_id),
-        ...(isContentV2(connection) ? { articleOperation: articleOperation(intent) } : {}) }, {
+        ...(isContentV2(connection) ? { articleOperation: articleOperation(intent),
+          ...(typeof intent.target['article_receipt_hash'] === 'string' ? { articleReceiptHash: intent.target['article_receipt_hash'] } : {}) } : {}) }, {
         action: intent.action_type,
         idempotency_key: intent.provider_key,
         external_id: intent.result?.external_id ?? undefined,
@@ -1017,7 +1035,10 @@ export function createExecutionService(
       if (!fresh || (fresh.state !== 'executing' && fresh.state !== 'unknown')) {
         return { status: 'succeeded' as const, outcome: 'noop' };
       }
-      if (status.status === 'succeeded') {
+      if (status.status === 'succeeded' && (!boundV2 ||
+          (typeof intent.target['article_receipt_hash'] === 'string' &&
+           fresh.target['article_receipt_hash'] === intent.target['article_receipt_hash'] &&
+           fresh.target['content_authority_binding'] === intent.target['content_authority_binding']))) {
         await recordSuccess(tx, call, fresh, status, 'reconciled');
         return { status: 'succeeded' as const, outcome: 'reconciled_succeeded' };
       }
@@ -1252,11 +1273,14 @@ export function createExecutionService(
     const recorded = await deps.db.tenant(scope, async (tx): Promise<JobOutcome> => {
       const fresh = await executionRepo.getIntent(tx, intent.id, true);
       if (!fresh || fresh.state !== 'executing') return { status: 'succeeded', outcome: 'noop' };
-      if (result.status === 'succeeded') {
+      if (result.status === 'succeeded' && (!isContentV2(connection) ||
+          typeof fresh.target['article_receipt_hash'] === 'string')) {
         await recordSuccess(tx, call, fresh, result, 'provider');
         return { status: 'succeeded', outcome: 'published' };
       }
-      if (result.status === 'unknown' || result.status === 'accepted') {
+      // Once pre-dispatch evidence is committed, no failure can authorize another
+      // write, even if a future adapter misclassifies a response as retryable.
+      if (result.status === 'unknown' || result.status === 'accepted' || Object.hasOwn(fresh.target, 'article_receipt_hash')) {
         await markUnknown(
           tx,
           call,

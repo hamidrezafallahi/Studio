@@ -26,7 +26,7 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
   delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
   const drafts = new Map<string, Record<string, unknown>>();
   const publications = new Map<string, Record<string, unknown>>();
-  let tokenScopes: string[] = [], draftCalls = 0, publishCalls = 0, loseResponse = false, hideReceipt = false;
+  let tokenScopes: string[] = [], draftCalls = 0, publishCalls = 0, loseResponse = false, hideReceipt = false, contradictReceipt = false;
   let beforeDraftResponse: (() => Promise<void>) | undefined;
   const fetch: CmsFetch = async (raw, init) => {
     const url = new URL(raw);
@@ -89,7 +89,7 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
       return Response.json(receipt);
     }
     const operation = url.pathname.split('/').pop()!;
-    return !hideReceipt && publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
+    return !hideReceipt && publications.has(operation) ? Response.json(contradictReceipt ? { ...publications.get(operation), external_approval_id: 'wrong-approval' } : publications.get(operation)) : Response.json({}, { status: 404 });
   };
   // The actual SDK uses the narrow HTTP seam; only the fake application inside
   // this test shares the existing REST handler fixture. No remote REST or /me.
@@ -211,6 +211,12 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
     assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
     assert.equal(publishCalls, 1);
     hideReceipt = false;
+    contradictReceipt = true;
+    h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
+    await tick();
+    assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
+    assert.equal(publishCalls, 1);
+    contradictReceipt = false;
     h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     const done = await owner.ok('getIntent', { params: { ...params, intent_id: second.id } });

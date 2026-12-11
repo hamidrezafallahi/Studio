@@ -16,7 +16,7 @@ import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profil
 export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
 export { createSdkContentMcpSession } from './mcp-sdk.ts';
-export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, type ArticleAuthority } from './approval.ts';
+export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, articleReceiptHash, type ArticleAuthority } from './approval.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';
 
 /**

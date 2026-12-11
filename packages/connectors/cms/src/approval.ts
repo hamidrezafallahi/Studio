@@ -71,3 +71,10 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
     return { ...a, signature };
   } catch { return null; } // no secret/path or crypto exception reaches logs
 }
+
+/** Non-secret projection of the receipt known before publish dispatch. Fixed order;
+ * domain, ownership, keys and resource are checked separately by the connector. */
+export function articleReceiptHash(row: Record<string, unknown>): string {
+  return createHash('sha256').update(JSON.stringify(['article-receipt-v1', row['id'], row['snapshot_hash'],
+    row['draft_version'], row['external_approval_id'], row['url']])).digest('hex');
+}

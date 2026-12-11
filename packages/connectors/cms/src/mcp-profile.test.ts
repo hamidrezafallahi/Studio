@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConnectorContext, PublishInput, ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createCmsConnector, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type CmsFetch,
-  type ContentMcpSessionFactory, articleApprovalMessage, readArticleAuthority, signArticleApproval } from './index.ts';
+  type ContentMcpSessionFactory, articleApprovalMessage, articleReceiptHash, readArticleAuthority, signArticleApproval } from './index.ts';
 import { MCP_TOOLS, resourceOnlyMcpFetch, readMcpEnvelope } from './mcp-profile.ts';
 
 const origin = 'https://mcp.example.invalid', resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
@@ -171,9 +171,21 @@ describe('T05 typed MCP profile (injected session, not SDK/live proof)', () => {
       assert.equal(f.tools.length, 0);
       assert.equal((await f.port.publish(approved, article)).status, 'unknown');
       assert.ok(signed);
-      const status = await f.port.getOperationStatus({ ...ctx, articleOperation: { intent_id: article.intent_id,
-        content_id: article.content.content_id, revision: article.content.revision, content_hash: article.content.hash } },
-      { action: 'article_publish', idempotency_key: article.idempotency_key });
+      const base = { ...ctx, articleOperation: { intent_id: article.intent_id,
+        content_id: article.content.content_id, revision: article.content.revision, content_hash: article.content.hash } };
+      const query = { action: 'article_publish' as const, idempotency_key: article.idempotency_key };
+      const receiptHash = articleReceiptHash({ id: signed.article_id, snapshot_hash: signed.snapshot_hash,
+        draft_version: signed.draft_version, external_approval_id: 'fixture-approval', url: origin + '/fa/blog/fixture-article' });
+      const operation = { ...base, articleReceiptHash: receiptHash };
+      assert.equal((await f.port.getOperationStatus(base, query)).status, 'unknown');
+      const original = f.records.get(signed.publish_key)!;
+      for (const [field, value] of Object.entries({ id: '43', snapshot_hash: 'c'.repeat(64), draft_version: '999',
+        external_approval_id: 'other-approval', url: origin + '/fa/blog/other-article' })) {
+        f.records.set(signed.publish_key, { ...original, [field]: value });
+        assert.equal((await f.port.getOperationStatus(operation, query)).status, 'unknown', field);
+      }
+      f.records.set(signed.publish_key, original);
+      const status = await f.port.getOperationStatus(operation, query);
       assert.equal(status.status, 'succeeded');
       assert.equal(f.tools.filter(t => t === 'publish_article').length, 1);
     } finally {
