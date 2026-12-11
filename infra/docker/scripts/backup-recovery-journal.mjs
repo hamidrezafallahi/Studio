@@ -102,9 +102,10 @@ export async function stopRecoveryNamespace(docker,project){
 }
 export async function failRecovery({docker,project,journal,uncertain=false,reason}){
   let stopped=false,writeFailed=false;
+  try{await journal.set('QUARANTINE_STOP_IN_PROGRESS');}catch{writeFailed=true;}
   try{await stopRecoveryNamespace(docker,project);stopped=true;}catch{}
-  const state=!stopped?'QUARANTINE_STOP_FAILED':uncertain?'QUARANTINE_UNCERTAIN':'QUARANTINED_FAILED';
+  const state=!stopped?'QUARANTINE_STOP_FAILED':uncertain||writeFailed?'QUARANTINE_UNCERTAIN':'QUARANTINED_FAILED';
   try{await journal.set(state);}catch{writeFailed=true;}
   const definite=stopped&&!uncertain&&!writeFailed;
-  return new Error('Recovery failed; isolated namespace retained for inspection: '+project+' ('+reason+'; quarantine stop '+(definite?'verified':'NOT verified — manual incident handling required')+'; '+state+(writeFailed?'; JOURNAL_WRITE_FAILED — durable state not confirmed':'')+')');
+  return new Error('Recovery failed; isolated namespace retained for inspection: '+project+' ('+reason+'; quarantine stop '+(definite?'verified':'NOT verified — manual incident handling required')+'; '+(writeFailed?'attempted_state=':'')+state+(writeFailed?'; JOURNAL_WRITE_FAILED — durable state not confirmed':'')+')');
 }

@@ -167,7 +167,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
         if(await cleanup(['inspect','--format','{{index .Config.Labels "studio.capture.id"}}',helper])!==helper)throw new Error('Unexpected capture helper ownership');
         await cleanup(['stop','--time','5',helper]);
       }
-      await queryDocker(cleanup,initial.pg,"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres' AND application_name IN ('"+helper+"-fence','"+helper+"-dump')");
+      await queryDocker(cleanup,initial.pg,"SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres' AND application_name IN ('"+helper+"-fence','"+helper+"-dump')");
       if(await cleanup(['ps','-q','--filter','label='+label])||await queryDocker(cleanup,initial.pg,"SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('"+helper+"-fence','"+helper+"-dump')")!=='0')
         throw new Error('Capture cleanup not verified');
     }catch{uncertain=true;}

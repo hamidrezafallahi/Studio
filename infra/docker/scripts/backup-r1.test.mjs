@@ -6,7 +6,7 @@ import { mkdtemp,rm,writeFile,readFile,mkdir,rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createDockerRunner,childExit } from './backup-docker.mjs';
+import { createDockerRunner } from './backup-docker.mjs';
 import { createRecoveryJournal,readRecoveryJournal,beginStop,recordStopped,failRecovery,stopRecoveryNamespace } from './backup-recovery-journal.mjs';
 
 const project='studio-t04-restore-'+'a'.repeat(32), id='b'.repeat(64), pin='c'.repeat(64);
@@ -126,4 +126,32 @@ test('RR02 journal write failure before resources and after cleanup is explicit'
   await assert.rejects(journal.set('RESTORE_VERIFIED'),/journal write failed/);
   const e=await failRecovery({docker:daemon().docker,project,journal,reason:'synthetic journal failure'});
   assert.match(e.message,/NOT verified.*JOURNAL_WRITE_FAILED/);
+});
+
+for(const kind of ['timeout','nonzero']){
+  test('RR02 actual local Stop '+kind+' is ambiguous even if daemon reports exited afterwards',async t=>{
+    const path=await root(t),journal=await createRecoveryJournal(path,project,pin);
+    const d=daemon({visible:true,running:true});
+    const cmd=kind==='timeout'?'setInterval(()=>{},1000)':'process.exit(1)';
+    let uncertain=false;
+    const stop=createDockerRunner(AbortSignal.timeout(3000),{timeoutMs:100,command:process.execPath,prefix:['-e',cmd,'--'],onUncertain:()=>uncertain=true});
+    // The daemon state and client response are deliberately independent.
+    const docker=async args=>{
+      if(args[0]==='stop'){await d.docker(args);return stop(args);}
+      return d.docker(args);
+    };
+    const e=await failRecovery({docker,project,journal,reason:'synthetic lost stop response'});
+    assert.equal(uncertain,true);
+    assert.match(e.message,/NOT verified.*QUARANTINE_STOP_FAILED/);
+    assert.equal((await readRecoveryJournal(path,project)).state,'QUARANTINE_STOP_FAILED');
+    assert.ok(d.calls.filter(a=>a.includes('-aq')).length>=2);
+  });
+}
+test('RR02 transient journal failure is still reported after a successful final write',async t=>{
+  const path=await root(t),real=await createRecoveryJournal(path,project,pin);
+  let count=0;
+  const journal={set:async state=>{if(++count===1)throw new Error('injected journal fsync fault');await real.set(state);}};
+  const e=await failRecovery({docker:daemon().docker,project,journal,reason:'synthetic journal fsync fault'});
+  assert.match(e.message,/NOT verified.*JOURNAL_WRITE_FAILED/);
+  assert.equal((await readRecoveryJournal(path,project)).state,'QUARANTINE_UNCERTAIN');
 });

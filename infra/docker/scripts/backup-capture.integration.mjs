@@ -12,6 +12,7 @@ import { writeEncryptedBackup } from './backup-encrypted.mjs';
 import { inventoryCandidate,digest } from './backup-trust.mjs';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
+import { createDockerRunner } from './backup-docker.mjs';
 import { startFence,TABLES_SQL } from './backup-fence.mjs';
 import { readRecoveryJournal } from './backup-recovery-journal.mjs';
 import { restoreDisposable,stopInterruptedRecovery } from './backup-restore-disposable.mjs';
@@ -91,6 +92,31 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const recipientPin=digest(recipient);
   const options={project,root:out,recipient,recipientPin,custodyId:'synthetic',sourceCommit:'a'.repeat(40)};
   await assert.rejects(backupStaging({...options,recipientPin:'0'.repeat(64)}),/approved fingerprint/);
+  // RR01: a real long-running Docker exec on the isolated synthetic PG.
+  // Local CLI close and daemon/backend completion are separate assertions.
+  const controller=new AbortController();
+  const appName=project+'-r1-cancel';
+  let daemonUncertain=false;
+  const main=createDockerRunner(controller.signal,{onUncertain:()=>{daemonUncertain=true;}});
+  const cleanup=createDockerRunner(AbortSignal.timeout(30000),{timeoutMs:10000});
+  const live=main.launch(['exec','--env','PGAPPNAME='+appName,'--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-c','SELECT pg_sleep(60)'],{stream:true});
+  try{
+    let observed=false;
+    for(let i=0;i<50;i++){
+      if(query(pg,"SELECT count(*) FROM pg_stat_activity WHERE application_name='"+appName+"'")==='1'){observed=true;break;}
+      await sleep(100);
+    }
+    assert.ok(observed,'synthetic Docker backend actually running');
+    controller.abort();
+    await assert.rejects(live.done,/deadline\/abort/);await live.closed;
+    assert.throws(()=>process.kill(live.child.pid,0),{code:'ESRCH'});
+    assert.ok(daemonUncertain,'client close cannot settle Docker daemon');
+  }finally{
+    controller.abort();await live.closed;
+    await cleanup(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-At','-v','ON_ERROR_STOP=1','-c',"SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE application_name='"+appName+"'"]);
+    assert.equal(query(pg,"SELECT count(*) FROM pg_stat_activity WHERE application_name='"+appName+"'"),'0');
+  }
+  console.log('RR01 live Docker exec cancelled, CLI exited; separate synthetic backend cleanup verified');
   // Running project service must block even if it is not API/worker.
   const blocker=project+'-blocker';
   create(blocker,['--label','com.docker.compose.service=unexpected','--network','none','--entrypoint','/bin/sleep','postgres:18','120']);
