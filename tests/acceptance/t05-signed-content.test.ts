@@ -92,7 +92,7 @@ it('T05 signed publication requires actual approval, rechecks policy, and reconc
     harness = await createHarness({ cmsFetch: fetch });
     const h = harness;
     const owner = await h.owner();
-    const brand = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },
+    const { brand } = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },
       body: { name: 'T05 fixture', industry_pack_id: 'web-services', is_sample: false } });
     const params = owner.brand(brand.id), scope = { workspaceId: owner.workspaceId, brandId: brand.id };
     const policy = await owner.ok('getPolicy', { params });
