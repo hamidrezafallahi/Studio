@@ -8,7 +8,7 @@ import { contentRepo } from '@studio/data';
 import { hashPassword } from '@studio/security';
 import pg from 'pg';
 import { hashContentRevision } from '@studio/domain';
-import { articleApprovalMessage, CONTENT_MCP_PROFILE, createSdkContentMcpSession, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
+import { articleApprovalMessage, articleReceiptHash, CONTENT_MCP_PROFILE, createSdkContentMcpSession, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
@@ -159,9 +159,11 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   let hideReceipt = false;
   let contradictReceipt = false;
   let contradictoryReceipts = 0;
+  let committedBeforeSend = 0;
   let afterDraft: (() => Promise<void>) | undefined;
   let actualEvidence: Row | undefined;
   const drafts = new Map<string, Row>();
+  let scopeForFixture: { workspaceId: string; brandId: string } | undefined;
   const fetch: CmsFetch = async (raw, init) => {
     if (raw !== resource) {
       // Public endpoint is used only by the explicit independent probes above.
@@ -184,6 +186,23 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       // No application code is changed, and the actual server must deny the request.
       if (mode === 'tamper') approval.signature = Buffer.alloc(256).toString('base64');
       const args = message.params.arguments.request;
+      const bound = bindingFor(args);
+      // Verify the exact non-secret commitment in a separate real DB transaction
+      // before forwarding the signed request. The test mutation happens afterwards.
+      const saved = await h.studio.deps.db.tenant(scopeForFixture!, async tx => {
+        const r = await tx.query<{ target: Row; state: string }>('SELECT target,state FROM action_intents WHERE id=$1', [bound.intent_id]);
+        return r.rows[0];
+      });
+      assert.equal(saved?.state, 'executing');
+      const originalSource = await h.studio.deps.db.tenant(scopeForFixture!, async tx => {
+        const revisions = await contentRepo.listRevisions(tx, bound.content_id);
+        return revisions.find(r => r.revision === bound.revision)!.text;
+      });
+      assert.equal(saved?.target['article_receipt_hash'], articleReceiptHash({
+        id: bound.article_id, snapshot_hash: bound.snapshot_hash, draft_version: bound.draft_version,
+        external_approval_id: approval.approval_id, url: origin + '/fa/blog/' + JSON.parse(originalSource).slug,
+      }));
+      committedBeforeSend++;
       if (mode === 'expired') {
         approval.issued_at = Math.floor(Date.now() / 1000) - 100;
         approval.expires_at = approval.issued_at + 90;
@@ -304,6 +323,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     const { brand } = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },
       body: { name: 'Cross runtime fixture', industry_pack_id: 'web-services', is_sample: false } });
     const params = owner.brand(brand.id), scope = { workspaceId: owner.workspaceId, brandId: brand.id };
+    scopeForFixture = scope;
     const policy = await owner.ok('getPolicy', { params });
     await owner.ok('updatePolicy', { params, body: { expected_revision: policy.revision, mode: 'review_required' } });
     const conn = await owner.ok('createConnection', { params, body: { provider: 'cms', secret,
@@ -504,10 +524,11 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.ok(operationRequests >= 2);
     assert.ok(actualEvidence);
     assert.equal(unexpectedConnectorRequests, 0);
+    assert.equal(committedBeforeSend, 11);
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
-      publicIsolation: true, sameTokenRestored, contradictoryReceipts, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
+      publicIsolation: true, sameTokenRestored, contradictoryReceipts, committedBeforeSend, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
     console.log('T05 cross-runtime worker PASS: 6 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });

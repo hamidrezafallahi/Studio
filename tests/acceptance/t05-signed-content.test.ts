@@ -11,7 +11,8 @@ import { articleApprovalMessage, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type Cms
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
-for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') + ') requires actual approval, rechecks policy, and reconciles without resending', async () => {
+for (const { mcp, crash } of [{ mcp: false, crash: false }, { mcp: true, crash: false }, { mcp: true, crash: true }])
+it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') + (crash ? ', worker crash' : '') + ') requires actual approval, rechecks policy, and reconciles without resending', async () => {
   const origin = 'https://t05.example.invalid', clientId = 'studio-test', keyId = 'fixture-key';
   const resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -202,9 +203,26 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'officia
     const second = await createIntent();
     await approve(second);
     loseResponse = true;
-    await tick();
+    if (crash) h.faults.afterSend = () => { throw Error('Fixture crash before result persistence'); };
+    try {
+      const result = await tick();
+      if (crash) assert.ok(result.outcomes.some(o => o.outcome === 'crashed'));
+    } finally { delete h.faults.afterSend; }
     assert.equal(publishCalls, 1);
-    assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, 'unknown');
+    // Inspect durable non-secret commitment from a different transaction; it must
+    // survive the simulated process failure, not live solely in connector memory.
+    const committed = await h.studio.deps.db.tenant(scope, async tx => {
+      const r = await tx.query<{ target: Record<string, unknown> }>('SELECT target FROM action_intents WHERE id=$1', [second.id]);
+      return r.rows[0]!.target;
+    });
+    assert.match(String(committed['article_receipt_hash']), /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(committed).includes('fixture-secret'));
+    assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, crash ? 'executing' : 'unknown');
+    if (crash) {
+      // The failed worker lease must expire before another tick may reconcile.
+      assert.equal((await tick()).claimed, 0);
+      h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
+    }
     // A temporary 404 after a committed publication is not proof of absence.
     hideReceipt = true;
     await tick();
