@@ -95,6 +95,16 @@ export async function findMembership(tx: Tx, workspaceId: string, userId: string
   return result.rows[0]?.role ?? null;
 }
 
+/** Current authority for a delayed privileged side effect, not merely membership.
+ * A disabled account cannot authorize a new signature even with a retained role. */
+export async function findActiveMembership(tx: Tx, workspaceId: string, userId: string): Promise<Role | null> {
+  const result = await tx.query<{ role: Role }>(
+    "SELECT m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.user_id = $2 AND u.status = 'active'",
+    [workspaceId, userId],
+  );
+  return result.rows[0]?.role ?? null;
+}
+
 /** مالک فضای کاری برای ثبت سیاست و تأیید از مسیر تلگرام؛ نه شناسهٔ عددی تلگرام. */
 export async function findOwnerUserId(tx: Tx, workspaceId: string): Promise<string | null> {
   const result = await tx.query<{ user_id: string }>(

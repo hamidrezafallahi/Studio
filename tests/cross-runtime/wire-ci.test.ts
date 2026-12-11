@@ -387,7 +387,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     afterDraft = undefined;
     const current = await owner.ok('getPolicy', { params });
     await owner.ok('updatePolicy', { params, body: { expected_revision: current.revision, paused: false } });
-    // Four actual TOCTOU changes after remote draft creation. Restore test-only
+    // Five actual TOCTOU changes after remote draft creation. Restore test-only
     // inputs after each worker tick; no production state or policy is bypassed.
     const originalAuthority = env('STUDIO_CONTENT_APPROVAL_AUTHORITIES');
     // Simulate operator membership removal through the disposable schema owner.
@@ -403,7 +403,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
         assert.equal(changed.rowCount, 1);
       } finally { await db.end(); }
     };
-    for (const failure of ['destination','revision','membership','policy-revision'] as const) {
+    for (const failure of ['destination','revision','membership','disabled-approver','policy-revision'] as const) {
       const intent = await createIntent();
       await approve(intent);
       const before: number = draftRequests;
@@ -428,6 +428,14 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
           });
         } else if (failure === 'membership') {
           await operatorMembershipChange(true);
+        } else if (failure === 'disabled-approver') {
+          await h.studio.deps.db.identity(async tx => {
+            const changed = await tx.query("UPDATE users SET status='disabled' WHERE id=$1 AND status='active'", [owner.session!.user.id]);
+            assert.equal(changed.rowCount, 1);
+            // Membership remains intact: the worker must check account status too.
+            const retained = await tx.query('SELECT role FROM memberships WHERE workspace_id=$1 AND user_id=$2', [owner.workspaceId, owner.session!.user.id]);
+            assert.equal(retained.rows[0]?.role, 'owner');
+          });
         } else {
           const p = await owner.ok('getPolicy', { params });
           await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'draft_only' } });
@@ -439,6 +447,10 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
         afterDraft = undefined;
         process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = originalAuthority;
         if (failure === 'membership' && mutated) await operatorMembershipChange(false);
+        if (failure === 'disabled-approver' && mutated) await h.studio.deps.db.identity(async tx => {
+          const changed = await tx.query("UPDATE users SET status='active' WHERE id=$1 AND status='disabled'", [owner.session!.user.id]);
+          assert.equal(changed.rowCount, 1);
+        });
         if (failure === 'policy-revision' && mutated) {
           const p = await owner.ok('getPolicy', { params });
           await owner.ok('updatePolicy', { params, body: { expected_revision: p.revision, mode: 'review_required' } });
@@ -450,7 +462,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       assert.notEqual((await state(intent.id)).state, 'succeeded');
       localDenials++;
     }
-    assert.equal(localDenials, 5);
+    assert.equal(localDenials, 6);
     for (const failure of remoteDenials) {
       mode = failure;
       const intent = await createIntent();
@@ -488,7 +500,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.equal(done.state, 'succeeded');
     assert.equal(done.result?.verification, 'reconciled');
     assert.equal(publishRequests, 11);
-    assert.equal(draftRequests, 16);
+    assert.equal(draftRequests, 17);
     assert.ok(operationRequests >= 2);
     assert.ok(actualEvidence);
     assert.equal(unexpectedConnectorRequests, 0);
@@ -496,6 +508,6 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
       publicIsolation: true, sameTokenRestored, contradictoryReceipts, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
-    console.log('T05 cross-runtime worker PASS: 5 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
+    console.log('T05 cross-runtime worker PASS: 6 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });

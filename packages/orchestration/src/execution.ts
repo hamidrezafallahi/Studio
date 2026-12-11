@@ -292,7 +292,7 @@ export function createExecutionService(
       const approval = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id)?.[0];
       if (!approval || approval.decision !== 'approved' || approval.payload_hash !== intent.payload_hash ||
           approval.policy_revision !== brand.policy.revision || approval.approved_at > now || approval.expires_at <= now) return null;
-      const workspaceRole = await identityRepo.findMembership(tx, intent.workspace_id, approval.approver_id);
+      const workspaceRole = await identityRepo.findActiveMembership(tx, intent.workspace_id, approval.approver_id);
       if (!workspaceRole) return null;
       const role = workspaceRole === 'owner' ? workspaceRole : await brandRepo.findBrandMembership(tx, intent.brand_id, approval.approver_id);
       if (role !== 'owner' && role !== 'reviewer') return null;

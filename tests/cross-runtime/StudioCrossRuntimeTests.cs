@@ -263,7 +263,7 @@ public sealed class StudioCrossRuntimeTests
             await using var verify = new AppDbContext(dbOptions);
             var links = await verify.ArticleIntegrationLinks.Include(x => x.Blog)
                 .Where(x => x.ClientId == client).ToListAsync();
-            Assert.Equal(16, links.Count); // 5 local denials, 10 server denials, 1 successful publication
+            Assert.Equal(17, links.Count); // 6 local denials, 10 server denials, 1 successful publication
             var link = Assert.Single(links.Where(x => x.PublishedAt.HasValue));
             Assert.Equal(1, links.Count(x => x.Blog.IsActive));
             Assert.All(links.Where(x => x.Id != link.Id), x =>
@@ -287,12 +287,12 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal(11, e.GetProperty("publishRequests").GetInt32());
             Assert.Equal(10, e.GetProperty("deniedRequests").GetInt32());
             Assert.Equal(4, faults.Count);
-            Assert.Equal(5, e.GetProperty("localDenials").GetInt32());
+            Assert.Equal(6, e.GetProperty("localDenials").GetInt32());
             Assert.True(e.GetProperty("publicIsolation").GetBoolean());
             Assert.True(e.GetProperty("tenantIsolation").GetBoolean());
             Assert.True(e.GetProperty("sameTokenRestored").GetBoolean());
             Assert.Equal(1, e.GetProperty("successfulPublishRequests").GetInt32());
-            Assert.Equal(16, e.GetProperty("draftRequests").GetInt32());
+            Assert.Equal(17, e.GetProperty("draftRequests").GetInt32());
             var approval = new SignedArticleApproval(keyId, link.ExternalApprovalId, link.ExternalApproverId,
                 e.GetProperty("policyRevision").GetInt32(), e.GetProperty("draftVersion").GetString(),
                 e.GetProperty("issuedAt").GetInt64(), e.GetProperty("expiresAt").GetInt64(), null);
@@ -300,7 +300,7 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal(e.GetProperty("canonicalHash").GetString(), Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant());
             Assert.Equal(origin + "/fa/blog/" + link.Blog.Slug, e.GetProperty("url").GetString());
             Assert.Equal(0, await verify.ArticleIntegrationLinks.CountAsync(x => x.ClientId == reader || x.ClientId == legacy || x.ClientId == foreign));
-            Console.WriteLine("T05 cross-runtime DB PASS: 16 drafts, 1 active article, 1 published ledger, identical canonical SHA-256; 4 actual server fault transitions");
+            Console.WriteLine("T05 cross-runtime DB PASS: 17 drafts, 1 active article, 1 published ledger, identical canonical SHA-256; 4 actual server fault transitions");
         }
         finally
         {
