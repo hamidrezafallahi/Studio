@@ -19,3 +19,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
       - run: age --version
       - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
+      - run: node --test infra/docker/scripts/backup-capture.integration.mjs

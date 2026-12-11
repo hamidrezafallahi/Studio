@@ -488,3 +488,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial / in_progress. Branch infra/t04.2-backup-restore, draft PR #5. Commit is revision containing this entry. No merges or source service mutations.
 - **مانع:** exclusive maintenance requires operator coordination, sender authenticity/provenance and power-loss/Windows ACL review; actual PG18/assets capture and restore, key escrow and retention approval still pending.
 - **بعدی:** check focused CI then disposable capture integration and isolated restore; worker/Telegram disabled, no T05 changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2B.2
+- **هدف:** actual PG18/Assets encrypted capture acceptance and negative source guards.
+- **فایل‌ها:** `backup-capture.integration.mjs`, `.github/workflows/t04-backup.yml`, append-only docs.
+- **آزمون:** B.1 CI 48803481768 success (verified job and head); B.2 command `node --test infra/docker/scripts/backup-capture.integration.mjs` pending in GitHub Actions. Synthetic DB and asset, no Studio worker. No local Docker.
+- **نتیجه:** partial. Commit is revision containing this entry; PR #5 draft, same branch only. No master/production/T05 writes.
+- **مانع:** restore and DB-backed Vault/job safety not yet proven; operational retention/key custody pending.
+- **بعدی:** verify capture CI, then isolated restore implementation.

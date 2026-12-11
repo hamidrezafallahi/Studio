@@ -88,3 +88,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2B.1 — 2026-12-11
 - T04.2A passed: [run 48801969572](https://github.com/hamidrezafallahi/Studio/actions/runs/48801969572), commit 8cfe49a. **in_progress** T04.2B: age streaming bundle writer, local staging capture guard and focused tests added. New CI pending; actual Docker capture, encryption acceptance, retention approval and restore pending. No worker/network/T05 changes.
+
+
+### T04.2B.2 — 2026-12-11
+- B.1 manifest/encryption CI passed: [48803481768](https://github.com/hamidrezafallahi/Studio/actions/runs/48803481768), 94e648a. B.2 real disposable PG18/assets capture job added, CI pending. No owner environment commands; T04.2 remains in_progress.
