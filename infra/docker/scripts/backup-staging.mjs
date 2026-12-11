@@ -9,6 +9,9 @@ import { payloadVerifier } from './backup-payload.mjs';
 import { privateRoot } from './backup-private-root.mjs';
 import { approvedRecipient, inventoryCandidate } from './backup-trust.mjs';
 import { abortDeadline, MAX_PAYLOAD, requireCapacity } from './backup-limits.mjs';
+import { startFence, TABLES_SQL } from './backup-fence.mjs';
+import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
+import { randomBytes } from 'node:crypto';
 
 const exec = promisify(execFile);
 const allowed = /^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/;
@@ -72,9 +75,9 @@ async function inspectProject(project) {
 async function query(pg, sql) {
   return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-At','-v','ON_ERROR_STOP=1','-c',sql]);
 }
-async function snapshot(project) {
+async function snapshot(project,fencePid='0') {
   const s = await inspectProject(project);
-  if (await query(s.pg, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()") !== '0')
+  if (await query(s.pg, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND pid<>"+fencePid) !== '0')
     throw new Error('Database has other sessions; exclusive maintenance required');
   if (await query(s.pg, "SELECT count(*) FROM pg_prepared_xacts WHERE database=current_database()") !== '0')
     throw new Error('Prepared transactions must be reconciled before backup');
@@ -84,10 +87,11 @@ async function snapshot(project) {
   if (!Array.isArray(migrations) || migrations.length === 0 || migrations.some((m,i) =>
     m.version !== String(i+1).padStart(4,'0') || typeof m.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(m.checksum)))
     throw new Error('Unexpected migration history');
-  return { ...s, postgres_version_num: version, migrations };
+  return { ...s, postgres_version_num: version, migrations,tables:JSON.parse(await query(s.pg,TABLES_SQL)) };
 }
-export async function backupStaging({ project, root, recipient, recipientPin, sourceCommit, signal:inputSignal }) {
+export async function backupStaging({ project, root, recipient, recipientPin, custodyId, sourceCommit, signal:inputSignal }) {
   approvedRecipient(recipient,recipientPin);
+  if(!/^[A-Za-z0-9._-]{1,80}$/.test(custodyId??''))throw new Error('Approved custody reference required');
   const signal=abortDeadline(inputSignal);
   signal.throwIfAborted();
   if (!allowed.test(project) || !sha.test(sourceCommit)) throw new Error('Explicit staging project and source commit required');
@@ -100,31 +104,61 @@ export async function backupStaging({ project, root, recipient, recipientPin, so
   }
   await localDocker();
   const initial = await snapshot(project);
+  if(initial.migrations.at(-1).version!=='0007')throw new Error('Asset and security contract requires reviewed schema 0007');
+  const fence=await startFence(initial.pg,initial.tables,signal);
+  const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
+  const label='studio.capture.id='+helper;
+  try{
   const dbBytes=BigInt(await query(initial.pg,'SELECT pg_database_size(current_database())'));
   if(dbBytes>MAX_PAYLOAD)throw new Error('Database exceeds reviewed staging capacity');
   await requireCapacity(parent,dbBytes);
   const verifyQuiescence = async () => {
     signal.throwIfAborted();
-    if (JSON.stringify(await snapshot(project)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
+    await fence.check();
+    if (JSON.stringify(await snapshot(project,fence.pid)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
   };
+  await verifyQuiescence();
+  const rows=await collectAssetRows(query,initial.pg);
   const metadata = { created_at: new Date().toISOString(), source_commit: sourceCommit,
     schema_version: initial.migrations.at(-1).version, postgres_major: 18, consistency: 'quiesced' };
   const capture = { runtime_image_id: initial.runtime_image_id, postgres_image_id: initial.postgres_image_id,
     postgres_version_num: initial.postgres_version_num, migrations: initial.migrations,
-    source_project: project, source_commit_provenance: 'operator_declared' };
+    source_project: project, source_commit_provenance: 'operator_declared',recipient_sha256:recipientPin,custody_id:custodyId };
+  let capturedAssets;
+  const tarArgs=['run','--rm','--pull=never','--name',helper,'--label',label,'--network','none','--read-only','--cap-drop','ALL',
+      '--security-opt','no-new-privileges','--user','1000:1000','--mount',
+      'type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy',
+      '--entrypoint','/bin/sh',initial.runtime_image_id,'-ec',
+      'cd /assets; bad=$(find . ! -type f ! -type d -print -quit); test -z "$bad"; bad=$(find . -type f -links +1 -print -quit); test -z "$bad"; exec tar --format=ustar -cf - .'];
   const source = async name => {
     await verifyQuiescence();
     const validator=payloadVerifier(name);
     if (name === 'database.dump') return {...streamDocker(['exec','--user','postgres',initial.pg,
-      'pg_dump','-w','-U','postgres','-d','studio','--format=custom'],signal),validator};
+      'pg_dump','-w','-U','postgres','-d','studio','--format=custom','--snapshot='+fence.snapshot],signal),validator};
     if (name !== 'assets.tar') throw new Error('Unsupported payload');
-    return {...streamDocker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
-      '--security-opt','no-new-privileges','--user','1000:1000','--mount',
-      'type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy',
-      '--entrypoint','/bin/sh',initial.runtime_image_id,'-ec',
-      'cd /assets; bad=$(find . ! -type f ! -type d -print -quit); test -z "$bad"; bad=$(find . -type f -links +1 -print -quit); test -z "$bad"; exec tar --format=ustar -cf - .'],signal),validator};
+    const assets=assetArchiveVerifier(rows);
+    return {...streamDocker(tarArgs,signal),validator:{
+      update(chunk){validator.update(chunk);assets.update(chunk);},
+      finish(){validator.finish();capturedAssets=assets.finish();}
+    }};
   };
-  return writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence,signal });
+  const verifyFinal=async()=>{
+    await verifyQuiescence();
+    if(!capturedAssets)return;
+    const scan=streamDocker(tarArgs,signal),validator=assetArchiveVerifier(rows);
+    try{
+      await Promise.all([scan.done,(async()=>{for await(const chunk of scan.stream)validator.update(chunk);})()]);
+      const again=validator.finish();
+      if(again.archiveSha256!==capturedAssets.archiveSha256)throw new Error('Asset archive changed during backup');
+      await verifyQuiescence();
+    }catch(e){scan.stream.destroy();scan.cancel();await scan.done.catch(()=>undefined);throw e;}
+  };
+  return await writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence:verifyFinal,signal });
+  }finally{
+    // A killed Docker CLI may leave a container alive. Only stop our labelled helper.
+    try{if(await docker(['inspect','--format','{{index .Config.Labels "studio.capture.id"}}',helper])===helper)await docker(['stop','--time','5',helper]);}catch{}
+    await fence.close();
+  }
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [project, root, recipient, recipientPin, custodyId, sourceCommit, confirmation, ...extra] = process.argv.slice(2);
@@ -133,9 +167,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       throw new Error('Usage: backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT APPROVED_RECIPIENT_SHA256 CUSTODY_ID SOURCE_COMMIT --maintenance-confirmed');
     const controller=new AbortController();
     for(const event of ['SIGINT','SIGTERM'])process.once(event,()=>controller.abort());
-    const dir = await backupStaging({ project, root, recipient, recipientPin, sourceCommit,signal:controller.signal });
-    const current=await snapshot(project);
-    const candidate=await inventoryCandidate(dir,{sourceCommit,schemaVersion:current.migrations.at(-1).version,recipientPin,custodyId});
+    const dir = await backupStaging({ project, root, recipient, recipientPin,custodyId, sourceCommit,signal:controller.signal });
+    const candidate=await inventoryCandidate(dir,{sourceCommit,schemaVersion:'0007',recipientPin,custodyId});
     console.log(JSON.stringify({status:'BACKUP_COMPLETED',directory:dir,inventory_candidate:candidate.record,inventory_candidate_sha256:candidate.pin}));
   } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

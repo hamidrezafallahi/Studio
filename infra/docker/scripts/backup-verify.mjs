@@ -24,11 +24,11 @@ function validateEnvelope(e,expected){
   validateManifest(e.manifest);
   const m=e.manifest.metadata,c=e.capture;
   if(m.source_commit!==expected.sourceCommit||m.schema_version!==expected.schemaVersion)throw new Error('Unexpected backup revision or schema');
-  if(!exact(c,['runtime_image_id','postgres_image_id','postgres_version_num','migrations','source_project','source_commit_provenance'])
+  if(!exact(c,['runtime_image_id','postgres_image_id','postgres_version_num','migrations','source_project','source_commit_provenance','recipient_sha256','custody_id'])
     ||!/^sha256:[a-f0-9]{64}$/.test(c.runtime_image_id)||!/^sha256:[a-f0-9]{64}$/.test(c.postgres_image_id)
     ||!Number.isInteger(c.postgres_version_num)||Math.floor(c.postgres_version_num/10000)!==18
     ||!/^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/.test(c.source_project)
-    ||c.source_commit_provenance!=='operator_declared'
+    ||c.source_commit_provenance!=='operator_declared'||c.recipient_sha256!==expected.recipientPin||c.custody_id!==expected.custodyId
     ||!Array.isArray(c.migrations)||!c.migrations.length||c.migrations.some((x,i)=>!exact(x,['version','checksum'])
       ||x.version!==String(i+1).padStart(4,'0')||typeof x.checksum!=='string'||!hex.test(x.checksum))
     ||c.migrations.at(-1).version!==m.schema_version)throw new Error('Invalid backup provenance');
@@ -104,7 +104,7 @@ export async function withVerifiedBundle(options,callback){
     if(await readFile(join(dir,'COMPLETE'),'utf8')!=='studio-backup-v1\n')throw new Error('Incomplete backup');
     if(createHash('sha256').update(await readStable(join(dir,'manifest.json.age'),2n*1024n**2n)).digest('hex')!==manifestSha256)throw new Error('Backup inventory digest mismatch');
     const envelope=await readEnvelope(dir,key,signal);
-    validateEnvelope(envelope,{sourceCommit,schemaVersion});
+    validateEnvelope(envelope,{sourceCommit,schemaVersion,recipientPin,custodyId:inventory.custody_id});
     for(const f of envelope.manifest.files){
       checkSize(BigInt(f.bytes),MAX_PAYLOAD);
       await consume(dir,key,f.name,async stream=>{

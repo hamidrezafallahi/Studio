@@ -23,7 +23,7 @@ async function fixture(t){
   const archive=execFileSync('tar',['--format=ustar','-cf','-','-C',assets,'.']);
   async function bundle(tar=archive,db=Buffer.from('PGDMP synthetic only'),prov=capture){
     const files={'database.dump':db,'assets.tar':tar};
-    const path=await writeEncryptedBackup({root:out,recipient,metadata,capture:prov,source:async n=>({stream:Readable.from([files[n]]),done:Promise.resolve()}),verifyQuiescence:async()=>{}});
+    const path=await writeEncryptedBackup({root:out,recipient,metadata,capture:{...prov,recipient_sha256:digest(recipient),custody_id:'synthetic'},source:async n=>({stream:Readable.from([files[n]]),done:Promise.resolve()}),verifyQuiescence:async()=>{}});
     const manifestSha256=createHash('sha256').update(await readFile(join(path,'manifest.json.age'))).digest('hex');
     const recipientPin=digest(recipient);
     const {record:inventory,pin:inventoryPin}=await inventoryCandidate(path,{sourceCommit,schemaVersion,recipientPin,custodyId:'synthetic'});

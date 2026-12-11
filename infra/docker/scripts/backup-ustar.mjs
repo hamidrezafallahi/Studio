@@ -1,4 +1,5 @@
 // Restricted USTAR validator for Studio asset archives. No extraction occurs here.
+import { createHash } from 'node:crypto';
 const ZERO = Buffer.alloc(512);
 function octal(bytes) {
   // Buffer's ASCII decoding masks the high bit; reject base-256/non-ASCII
@@ -23,13 +24,22 @@ export class AssetTarValidator {
   #entries = new Map();
   #total = 0n;
   #root = false;
+  #active = null;
+  #onFile;
+  constructor({onFile}={}){this.#onFile=onFile;}
+  #finishFile(){
+    if(this.#active){const {path,size,hash}=this.#active;this.#onFile(path,size,hash.digest('hex'));this.#active=null;}
+  }
   update(input) {
     this.#total += BigInt(input.length);
     let offset=0;
     while(offset<input.length){
       if(this.#remaining>0n){
         const take=Number(this.#remaining<BigInt(input.length-offset)?this.#remaining:BigInt(input.length-offset));
-        this.#remaining-=BigInt(take); offset+=take; continue;
+        this.#active?.hash.update(input.subarray(offset,offset+take));
+        this.#remaining-=BigInt(take); offset+=take;
+        if(this.#remaining===0n)this.#finishFile();
+        continue;
       }
       if(this.#padding){
         const take=Math.min(this.#padding,input.length-offset);
@@ -75,6 +85,7 @@ export class AssetTarValidator {
       throw new Error('Missing or non-directory archive parent');
     this.#entries.set(path,dir?'dir':'file');
     this.#remaining=size;
+    if(!dir&&this.#onFile){this.#active={path,size,hash:createHash('sha256')};if(size===0n)this.#finishFile();}
     this.#padding=Number((512n-(size%512n))%512n);
   }
   finish(){

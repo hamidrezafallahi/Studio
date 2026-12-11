@@ -10,6 +10,7 @@ import { childExit } from './backup-encrypted.mjs';
 import { withVerifiedBundle } from './backup-verify.mjs';
 import { readInventory } from './backup-trust.mjs';
 import { abortDeadline } from './backup-limits.mjs';
+import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
 
 const exec=promisify(execFile);
 async function docker(args){
@@ -104,6 +105,8 @@ export async function restoreDisposable(options){
       if(await query(pgId,safeRoleSql,'postgres')!=='2'||await query(pgId,safeMembershipSql,'postgres')!=='0'
         ||await query(pgId,"SELECT count(*) FROM pg_roles WHERE rolname='"+importRole+"'",'postgres')!=='0')
         throw new Error('Unsafe recovery application roles');
+      if(envelope.manifest.metadata.schema_version!=='0007')throw new Error('Recovery asset contract requires reviewed schema 0007');
+      const rows=await collectAssetRows(query,pgId);
       const mount='type=volume,source='+assetsVolume+',target=/assets,volume-nocopy';
       // Fresh volume only; transient helpers use no network or application secrets.
       await docker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL','--cap-add','CHOWN',
@@ -113,16 +116,27 @@ export async function restoreDisposable(options){
         '--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000',
         '--mount',mount,'--entrypoint','/bin/tar',image,'--extract','--file=-','--directory=/assets',
         '--no-same-owner','--no-same-permissions','--no-overwrite-dir','--delay-directory-restore'],signal);
+      // Re-read extracted files through a separate read-only helper and verify all DB references.
+      const verifyName=project+'-assets-verify';
+      const scan=spawn('docker',['run','--rm','--pull=never','--name',verifyName,'--label',label,'--network','none','--read-only','--cap-drop','ALL',
+        '--security-opt','no-new-privileges','--user','1000:1000','--mount',mount+',readonly','--entrypoint','/bin/tar',image,'--format=ustar','-cf','-','-C','/assets','.'],
+        {stdio:['ignore','pipe','ignore'],signal,killSignal:'SIGKILL'});
+      const scanDone=childExit(scan,'recovery asset verification');
+      const validator=assetArchiveVerifier(rows);
+      let assetIntegrity;
+      try{await Promise.all([scanDone,(async()=>{for await(const chunk of scan.stdout)validator.update(chunk);})()]);assetIntegrity=validator.finish();}
+      catch(e){scan.stdout.destroy();scan.kill('SIGKILL');await scanDone.catch(()=>undefined);throw e;}
       // No app/poller is ever created; roles remain NOLOGIN. Only PG runs in quarantine.
       const ids=(await docker(['ps','-aq','--no-trunc','--filter','label='+label])).split(/\s+/).filter(Boolean);
       if(ids.length!==1||ids[0]!==pgId)throw new Error('Unexpected recovery container');
       signal.throwIfAborted();
-      return {project,postgresContainer:pgId,pgVolume,assetsVolume,status:'quarantined'};
+      return {project,postgresContainer:pgId,pgVolume,assetsVolume,status:'quarantined',verification:'RESTORE_VERIFIED',assetIntegrity};
     }catch(e){
-      if(tarAttempted){
+      for(const helper of [tarName,project+'-assets-verify']){
+        if(!tarAttempted)break;
         try{
-          const id=await docker(['inspect','--format','{{index .Config.Labels "studio.recovery.id"}}',tarName]);
-          if(id===project)await docker(['stop','--time','10',tarName]);
+          const id=await docker(['inspect','--format','{{index .Config.Labels "studio.recovery.id"}}',helper]);
+          if(id===project)await docker(['stop','--time','10',helper]);
         }catch{}
       }
       if(pgId&&/^[a-f0-9]{64}$/.test(pgId)){

@@ -81,7 +81,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   execFileSync('age-keygen',['-o',identity],{stdio:['ignore','ignore','pipe']});
   const recipient=execFileSync('age-keygen',['-y',identity],{encoding:'utf8'}).trim();
   const recipientPin=digest(recipient);
-  const options={project,root:out,recipient,recipientPin,sourceCommit:'a'.repeat(40)};
+  const options={project,root:out,recipient,recipientPin,custodyId:'synthetic',sourceCommit:'a'.repeat(40)};
   await assert.rejects(backupStaging({...options,recipientPin:'0'.repeat(64)}),/approved fingerprint/);
   // Running project service must block even if it is not API/worker.
   const blocker=project+'-blocker';
@@ -120,6 +120,16 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   await assert.rejects(backupStaging(options),/Unsafe USTAR path/);
   assert.deepEqual(await readdir(out),[]);
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','rm "/var/lib/studio/assets/unsafe name"']);
+  // Missing file or same-size wrong content must fail before COMPLETE.
+  const key=fixture.asset.storage_key;
+  docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','mv "/var/lib/studio/assets/$1" "/var/lib/studio/assets/$1.old"','sh',key]);
+  try{await assert.rejects(backupStaging(options),/Missing referenced asset/);}
+  finally{docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','mv "/var/lib/studio/assets/$1.old" "/var/lib/studio/assets/$1"','sh',key]);}
+  assert.deepEqual(await readdir(out),[]);
+  docker(['run','--rm','-i','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','cat >"/var/lib/studio/assets/$1"','sh',key],{input:Buffer.alloc(fixture.bytes.length,65)});
+  try{await assert.rejects(backupStaging(options),/Asset checksum or byte size mismatch/);}
+  finally{docker(['run','--rm','-i','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','cat >"/var/lib/studio/assets/$1"','sh',key],{input:fixture.bytes});}
+  assert.deepEqual(await readdir(out),[]);
   const captureStarted=Date.now();
   const dir=await backupStaging(options);
   console.log('Synthetic capture ms: '+(Date.now()-captureStarted));
@@ -157,6 +167,8 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     if(ownerDrill)console.log('Synthetic recovery namespace retained (no volume deletion): '+restored.project);
   });
   assert.equal(restored.status,'quarantined');
+  assert.equal(restored.verification,'RESTORE_VERIFIED');
+  assert.equal(restored.assetIntegrity.referenced,1);
   assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname='studio_recovery_import'",'postgres'),'0');
   assert.notEqual(restored.assetsVolume,volume);
   await verifyStudio({docker,query,source:pg,restored,fixture});
