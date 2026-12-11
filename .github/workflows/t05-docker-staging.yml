@@ -1,0 +1,45 @@
+name: T05 isolated Docker staging
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'infra/docker/compose.t05.yml'
+      - 'infra/docker/t05-migrate.Dockerfile'
+      - 'infra/docker/scripts/t05-*'
+      - '.github/workflows/t05-docker-staging.yml'
+permissions:
+  contents: read
+jobs:
+  staging:
+    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: studio
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.4.0'
+      - name: Fetch pinned public Luca source
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init luca
+          git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin 954bdc79f9a82420df64babbb9ec9d76dc887c9b
+          git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+      - name: Check changed script syntax
+        working-directory: studio
+        run: |
+          bash -n infra/docker/scripts/t05-stage.sh
+          sh -n infra/docker/scripts/t05-luca-entry.sh
+          sh -n infra/docker/scripts/t05-luca-db-init.sh
+          node --check infra/docker/scripts/t05-mcp-probe.mjs
+          node --check infra/docker/scripts/t05-verify-compose.mjs
+          docker compose version
+      - name: Build and verify fresh synthetic Docker staging
+        working-directory: studio
+        run: bash infra/docker/scripts/t05-stage.sh "$GITHUB_WORKSPACE/luca"

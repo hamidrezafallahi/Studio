@@ -43,13 +43,36 @@ echo "Luca revision: $(git -C "$T05_LUCA_ROOT" rev-parse HEAD)"
 [[ -z "$("${docker_cmd[@]}" volume ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
 [[ -z "$("${docker_cmd[@]}" network ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
 "${compose[@]}" --profile build-only --profile probe config --quiet
+"${compose[@]}" --profile build-only --profile probe config --format json | node "$studio/infra/docker/scripts/t05-verify-compose.mjs" "$T05_PROJECT"
 "${compose[@]}" --profile build-only build api luca-build luca-migrate luca-api
+# All resources are newly named and synthetic; stop only this project on failure.
+cleanup() {
+  result=$?
+  trap - EXIT INT TERM
+  if ! timeout 120 "${compose[@]}" --profile probe stop; then
+    echo 'Staging stop not confirmed; inspect this exact synthetic project, retain volumes.' >&2
+    result=1
+  fi
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # Start only the fixed fresh synthetic services. No dashboard, worker or Telegram.
 "${compose[@]}" up -d --wait --wait-timeout 300 api luca-api
-version="$("${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 -c 'SELECT max(version) FROM schema_migrations')"
-[[ "$version" == 0008 ]]
+"${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 \
+  -c "SELECT json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version) FROM schema_migrations" |
+"${compose[@]}" exec -T api node --input-type=module -e '
+  import { assertReviewedMigrationHistory } from "./infra/docker/scripts/backup-schema-security.mjs";
+  let data=""; for await (const chunk of process.stdin) data += chunk;
+  await assertReviewedMigrationHistory(JSON.parse(data));
+  console.log("Studio reviewed schema 0008 migration history PASS");
+'
+trigger="$("${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_trigger WHERE tgrelid='public.action_intents'::regclass AND tgname='action_intents_receipt_write_once' AND tgfoid='app.guard_article_receipt_commitment()'::regprocedure AND tgenabled='O' AND NOT tgisinternal")"
+[[ "$trigger" == 1 ]]
 "${compose[@]}" --profile probe run --rm --no-deps probe
 "${compose[@]}" ps -a
-# Stop, do not delete any volume or keys. No restart/replay authorization.
-"${compose[@]}" stop api luca-api postgres luca-postgres
+# Stop, do not delete any volume or keys. The exit trap also handles failures.
+"${compose[@]}" --profile probe stop
+trap - EXIT INT TERM
 echo 'T05 synthetic smoke complete; volumes and private directory retained. No operational acceptance.'

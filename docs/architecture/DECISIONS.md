@@ -98,3 +98,7 @@ T04-D08 proposed refinement (T04.2B.1): use native age X25519 recipient encrypti
 
 ## T05.T04-INTEGRATION — schema 0008 compatibility (2026-12-11)
 The combined T05 checkout explicitly supports schema 0008, with exact reviewed local migration checksums and retained 0007 asset reference semantics (0008 only adds the commitment function/trigger). Old 0007 bundles require the matching previously approved checkout. No automatic migration or version override during recovery. Missing receipt commitments remain unknown/manual; never infer or recreate evidence from backups or destination response. Restore remains quarantined, with full reference schema/ACL/RLS/role checks and no activation. Scoped combined independent review and T04.2H operational gates remain pending. See T05-MCP-SECURITY-REVIEW.md.
+
+
+## T05.2C.1 — isolated synthetic staging boundary (2026-12-11)
+Reuse existing Docker build/service definitions in a separate fresh project. Synthetic read-only MCP probe on internal network only; real connector destination policy unchanged. No operational activation until key/egress/owner gates. No broadened backup namespace or real data restore. See T05-DOCKER-STAGING.md.

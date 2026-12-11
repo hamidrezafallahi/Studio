@@ -73,3 +73,7 @@ Linux backup/recovery workspace requires operator ownership and no group/other p
 
 ## T05.T04-INTEGRATION — schema 0008 compatibility (2026-12-11)
 Combined branch extends the reviewed backup/restore contract to exact schema 0008, preserving 0007 asset rules and matching-checkout restore. Old 0007 bundles require the approved 0007 checkout, never automatic schema conversion. See current DR runbook and T05-MCP-SECURITY-REVIEW.md. Synthetic CI passed; independent combined review and operational acceptance still pending. No worker/API activation in recovery.
+
+
+## T05.2C.1 — dedicated synthetic integration stack
+See [T05 Docker staging](../../docs/implementation/T05-DOCKER-STAGING.md). Separate Compose with pinned Luca source, no host ports, no production data, no Studio worker, publication disabled. Read-only MCP smoke only; existing T04 operational capture guard unchanged. Docker CI pending.
