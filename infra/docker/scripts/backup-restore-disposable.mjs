@@ -1,0 +1,130 @@
+// Quarantined recovery drill only. Does not use source Compose or start Studio.
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { childExit } from './backup-encrypted.mjs';
+import { withVerifiedBundle } from './backup-verify.mjs';
+
+const exec=promisify(execFile);
+async function docker(args){
+  try{return (await exec('docker',args,{timeout:120000,maxBuffer:1024*1024,windowsHide:true})).stdout.trim();}
+  catch{throw new Error('Recovery Docker operation failed');}
+}
+async function localDocker(){
+  if(process.env.DOCKER_HOST||process.env.DOCKER_CONTEXT)throw new Error('Explicit Docker host/context overrides are not allowed');
+  const endpoint=JSON.parse(await docker(['context','inspect','--format','{{json .Endpoints.docker.Host}}']));
+  if(typeof endpoint!=='string'||!/^(?:unix:\/\/|npipe:\/\/)/.test(endpoint))throw new Error('Local Docker endpoint required');
+}
+function query(pg,sql,db='studio'){
+  return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql]);
+}
+async function restoreStream(decryptTo,name,args){
+  const child=spawn('docker',args,{stdio:['pipe','ignore','ignore'],windowsHide:true});
+  const tasks=[childExit(child,'recovery payload import'),Promise.resolve().then(()=>decryptTo(name,child.stdin))];
+  try{await Promise.all(tasks);}catch(e){child.stdin.destroy();child.kill();await Promise.allSettled(tasks);throw e;}
+}
+async function waitReady(pg){
+  for(let i=0;i<60;i++){
+    try{
+      const ready=await docker(['exec',pg,'pg_isready','-h','127.0.0.1','-U','postgres']);
+      if(ready.includes('accepting connections')&&await query(pg,'SELECT 1','postgres')==='1')return;
+    }catch{}
+    await sleep(1000);
+  }
+  throw new Error('Recovery PostgreSQL readiness timeout');
+}
+const roleSql="CREATE ROLE studio_migrator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION; CREATE ROLE studio_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;";
+const safeRoleSql="SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls AND NOT rolreplication";
+const safeMembershipSql="SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator'))";
+export async function restoreDisposable(options){
+  await localDocker();
+  return withVerifiedBundle(options,async ({envelope,decryptTo})=>{
+    const project='studio-t04-restore-'+randomBytes(16).toString('hex');
+    const pgName=project+'-postgres',pgVolume=project+'_pgdata',assetsVolume=project+'_assets';
+    const tarName=project+'-assets-import';
+    const label='studio.recovery.id='+project;
+    const image=envelope.capture.postgres_image_id;
+    // Require exact locally available captured image identity. No registry pull or tag fallback.
+    if(await docker(['image','inspect','--format','{{.Id}}',image])!==image)throw new Error('Captured PostgreSQL image unavailable locally');
+    const root=await realpath(options.workspaceRoot);
+    if(/[,\r\n]/.test(root))throw new Error('Recovery workspace path contains unsupported mount characters');
+    const credentials=await mkdtemp(join(root,'studio-restore-db-secret-'));
+    const secret=join(credentials,'db_admin');
+    let pgId=null,tarAttempted=false;
+    try{
+      // New random disposable database administrator credential, NOT the Vault key.
+      // Host directory is private; 0444 inside permits the official PG image to read it.
+      await writeFile(secret,randomBytes(32).toString('hex')+'\n',{flag:'wx',mode:0o444});
+      const volumes=(await docker(['volume','ls','--format','{{.Name}}'])).split(/\s+/);
+      const containers=(await docker(['ps','-a','--format','{{.Names}}'])).split(/\s+/);
+      if(volumes.includes(pgVolume)||volumes.includes(assetsVolume)||containers.includes(pgName)||containers.includes(tarName))
+        throw new Error('Recovery namespace collision');
+      for(const volume of [pgVolume,assetsVolume]){
+        if(await docker(['volume','create','--label',label,volume])!==volume
+          ||await docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume])!==project)
+          throw new Error('Unexpected recovery volume');
+      }
+      pgId=await docker(['create','--pull=never','--name',pgName,'--label',label,'--label','studio.recovery.state=quarantined',
+        '--network','none','--restart','no','--security-opt','no-new-privileges',
+        '--mount','type=volume,source='+pgVolume+',target=/var/lib/postgresql',
+        '--mount','type=bind,source='+secret+',target=/run/secrets/db_admin,readonly',
+        '-e','POSTGRES_PASSWORD_FILE=/run/secrets/db_admin','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',image]);
+      if(!/^[a-f0-9]{64}$/.test(pgId))throw new Error('Unexpected recovery container identity');
+      await docker(['start',pgId]);
+      await waitReady(pgId);
+      if(await docker(['inspect','--format','{{.HostConfig.NetworkMode}}',pgId])!=='none'
+        ||await docker(['inspect','--format','{{.HostConfig.RestartPolicy.Name}}',pgId])!=='no'
+        ||await docker(['port',pgId]))throw new Error('Recovery isolation check failed');
+      if(Number(await query(pgId,'SHOW server_version_num','postgres'))!==envelope.capture.postgres_version_num)
+        throw new Error('Recovery PostgreSQL version mismatch');
+      await query(pgId,roleSql,'postgres');
+      await query(pgId,"CREATE DATABASE studio OWNER studio_migrator TEMPLATE template0 ENCODING 'UTF8'",'postgres');
+      await query(pgId,'REVOKE ALL ON DATABASE studio FROM PUBLIC; GRANT CONNECT ON DATABASE studio TO studio_app;','postgres');
+      // Trusted pinned dump only, serial transaction, no --clean, --create or source overwrite.
+      await restoreStream(decryptTo,'database.dump',['exec','-i','--user','postgres',pgId,'pg_restore',
+        '--no-password','--exit-on-error','--single-transaction','--dbname=studio','--username=postgres']);
+      const migrations=JSON.parse(await query(pgId,"SELECT coalesce(json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version),'[]'::json) FROM schema_migrations"));
+      if(JSON.stringify(migrations)!==JSON.stringify(envelope.capture.migrations))throw new Error('Restored migration history mismatch');
+      if(await query(pgId,safeRoleSql,'postgres')!=='2'||await query(pgId,safeMembershipSql,'postgres')!=='0')
+        throw new Error('Unsafe recovery application roles');
+      const mount='type=volume,source='+assetsVolume+',target=/assets,volume-nocopy';
+      // Fresh volume only; transient helpers use no network or application secrets.
+      await docker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL','--cap-add','CHOWN',
+        '--security-opt','no-new-privileges','--user','0:0','--mount',mount,'--entrypoint','/bin/chown',image,'1000:1000','/assets']);
+      tarAttempted=true;
+      await restoreStream(decryptTo,'assets.tar',['run','--rm','-i','--pull=never','--name',tarName,'--label',label,
+        '--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000',
+        '--mount',mount,'--entrypoint','/bin/tar',image,'--extract','--file=-','--directory=/assets',
+        '--no-same-owner','--no-same-permissions','--no-overwrite-dir','--delay-directory-restore']);
+      // No app/poller is ever created; roles remain NOLOGIN. Only PG runs in quarantine.
+      const ids=(await docker(['ps','-aq','--no-trunc','--filter','label='+label])).split(/\s+/).filter(Boolean);
+      if(ids.length!==1||ids[0]!==pgId)throw new Error('Unexpected recovery container');
+      return {project,postgresContainer:pgId,pgVolume,assetsVolume,status:'quarantined'};
+    }catch(e){
+      if(tarAttempted){
+        try{
+          const id=await docker(['inspect','--format','{{index .Config.Labels "studio.recovery.id"}}',tarName]);
+          if(id===project)await docker(['stop','--time','10',tarName]);
+        }catch{}
+      }
+      if(pgId&&/^[a-f0-9]{64}$/.test(pgId))await docker(['stop','--time','20',pgId]).catch(()=>undefined);
+      throw new Error('Recovery failed; isolated namespace retained for inspection: '+project+' ('+e.message+')');
+    }finally{
+      // No restart is authorized; the temporary admin file is not retained.
+      await rm(credentials,{recursive:true,force:true}).catch(()=>undefined);
+    }
+  });
+}
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
+  const [bundle,identity,workspaceRoot,manifestSha256,sourceCommit,schemaVersion,confirmation,...extra]=process.argv.slice(2);
+  try{
+    if(extra.length||confirmation!=='--disposable-only'||!bundle||!identity||!workspaceRoot)
+      throw new Error('Usage: backup-restore-disposable.mjs BUNDLE IDENTITY WORKSPACE_ROOT MANIFEST_SHA256 SOURCE_COMMIT SCHEMA_VERSION --disposable-only');
+    const result=await restoreDisposable({bundle,identity,workspaceRoot,manifestSha256,sourceCommit,schemaVersion});
+    console.log(JSON.stringify(result));
+  }catch(e){console.error(e.message);process.exitCode=1;}
+}

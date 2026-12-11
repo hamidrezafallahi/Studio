@@ -2,18 +2,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
+import { randomBytes, createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
+import { restoreDisposable } from './backup-restore-disposable.mjs';
 
 const docker = (args, options={}) => execFileSync('docker',args,{stdio:['pipe','pipe','pipe'],timeout:120000,...options});
 const query = (pg, sql, db='studio') => docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'}).trim();
 
-test('real PG18 and Assets capture, authenticated payloads and negative quiescence gates',{timeout:240000},async t=>{
+test('real PG18 and Assets capture, quiescence gates and isolated restore',{timeout:360000},async t=>{
   assert.equal(process.env.GITHUB_ACTIONS,'true','disposable GitHub Actions runner required');
   assert.equal(process.env.CI,'true');
   const project='studio-t04-backup-test-'+randomBytes(6).toString('hex');
@@ -101,4 +102,23 @@ test('real PG18 and Assets capture, authenticated payloads and negative quiescen
   const text=docker(['run','--rm','-i','--network','none','--entrypoint','/bin/tar','postgres:18','-xOf','-','./fixture.txt'],{input:assets,encoding:'utf8'});
   assert.equal(text,'synthetic asset marker');
   assert.deepEqual((await readdir(dir)).sort(),['COMPLETE','assets.tar.age','database.dump.age','manifest.json.age']);
+  // Restore verified data into a completely different, network-none namespace.
+  const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot);
+  const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
+  const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0001'});
+  t.after(()=>{
+    try{docker(['rm','-f',restored.postgresContainer]);}catch{}
+    for(const v of [restored.pgVolume,restored.assetsVolume]){try{docker(['volume','rm',v]);}catch{}}
+  });
+  assert.equal(restored.status,'quarantined');
+  assert.notEqual(restored.assetsVolume,volume);
+  assert.equal(query(restored.postgresContainer,'SELECT value FROM backup_fixture'),'synthetic DB marker');
+  assert.equal(query(pg,'SELECT value FROM backup_fixture'),'synthetic DB marker');
+  assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin"),'2');
+  assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',restored.postgresContainer],{encoding:'utf8'}).trim(),'none');
+  assert.equal(docker(['port',restored.postgresContainer],{encoding:'utf8'}).trim(),'');
+  assert.equal(docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+restored.project],{encoding:'utf8'}).trim(),restored.postgresContainer);
+  const restoredText=docker(['run','--rm','--network','none','--read-only','--user','1000:1000','--mount',
+    'type=volume,source='+restored.assetsVolume+',target=/assets,readonly','--entrypoint','/bin/cat','postgres:18','/assets/fixture.txt'],{encoding:'utf8'});
+  assert.equal(restoredText,'synthetic asset marker');
 });

@@ -508,3 +508,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **بعدی:** verify C.1 CI then C.2 isolated restoration, no app execution.
 
 - C.1 follow-up: source review corrected standard USTAR NUL+space octal checksum parsing; focused CI to verify new head. No other changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2C.2
+- **هدف:** actual isolated PG18 and Assets restore after authenticated bundle verification.
+- **فایل‌ها:** `backup-restore-disposable.mjs`, `backup-capture.integration.mjs`, append-only docs.
+- **آزمون:** C.1 run 48804649648 12 pass/2 fail (USTAR checksum padding), fix 001d912, 48804761712 success. New capture+restore integration CI pending; no local Docker.
+- **نتیجه:** partial; recovery only, roles NOLOGIN, no worker/API/Telegram/egress, distinct volumes. PR #5 draft; no T05/master/production writes.
+- **مانع:** DB-backed Vault, asset reference validation, actual Studio migrations/roles and job safety, key custody/off-host/Windows drill pending.
+- **بعدی:** validate C.2 CI then synthetic real schema and Vault/job-safety gates.

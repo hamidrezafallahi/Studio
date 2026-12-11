@@ -96,3 +96,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2C.1 — 2026-12-11
 - B.2 disposable PG18/assets capture CI passed [48803937708](https://github.com/hamidrezafallahi/Studio/actions/runs/48803937708) at f2f42c1. C.1 trusted inventory pin, authenticated bundle verification, strict USTAR validator and negative tests added. CI pending. No actual restore, worker or poller startup.
+
+
+### T04.2C.2 — 2026-12-11
+- C.1 first CI 48804649648 failed 2 USTAR tests; fixed in 001d912; [48804761712](https://github.com/hamidrezafallahi/Studio/actions/runs/48804761712) both jobs success. C.2 disposable restore implementation and integration test added; CI pending. No owner data, no app startup, no live cutover.
