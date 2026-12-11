@@ -100,3 +100,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 
 - T05.ARCH.2B.2 **in_progress / runtime CI pending** — preflight 48814097970 passed, exact lock and pinned SDK composed; explicit MCP dashboard selection and real SDK mock-wire regression/Studio PostgreSQL worker tests added. No REST fallback, no deployment, no C#/TS acceptance claim. See T05-MCP-CONNECTOR.md. ARCH.2C after validation.
+
+
+### T05.ARCH.2B.2 — CI gate passed (2026-12-11)
+Implementation f37c530bc0c81d21e2b116cdd0ed089481916153; [CI run 48815726345](https://github.com/hamidrezafallahi/Studio/actions/runs/48815726345), job 150090774048: frozen install, typecheck, contracts check, 30 connector tests and 2 actual Studio PostgreSQL worker acceptance tests passed; 32/32, zero failed/cancelled/skipped. Official TS SDK on guarded mock HTTP, not actual Luca wire; the REST test is an independent legacy regression, not fallback. Dashboard selection typechecked; browser interaction and independent security review not yet performed. ARCH.2B.2 scoped implementation/CI gate passed; ARCH.2C ready to start but not passed. See [cross-runtime acceptance plan](T05-MCP-CROSS-RUNTIME.md). No merge, production, Docker, external publish or T04.2 changes.
