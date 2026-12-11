@@ -360,6 +360,8 @@ export default function ConnectionsPage() {
     scenario: 'happy',
     secret: '',
     base_url: '',
+    protocol: 'studio-article-v1',
+    client_id: '',
     inspect_path: '',
     draft_path: '',
     publish_path: '',
@@ -367,22 +369,29 @@ export default function ConnectionsPage() {
   };
   const [form, setForm] = useState(emptyForm);
   const addingCms = adding?.manifest.provider_id === 'cms';
+  const addingContentV2 = addingCms && form.protocol === 'content-article-v2';
   const addingZernio = adding?.manifest.provider_id === 'zernio';
 
   const create = useMutation(async () => {
-    if (!adding || ((addingCms || addingZernio) && !form.secret.trim())) return;
+    if (!adding || ((addingCms || addingZernio) && !form.secret.trim()) ||
+      (addingContentV2 && !form.client_id.trim())) return;
     const config: Record<string, string> = {};
     if (addingCms) {
       config.base_url = form.base_url.trim();
-      const paths = {
-        inspect_path: form.inspect_path,
-        draft_path: form.draft_path,
-        publish_path: form.publish_path,
-        status_path: form.status_path,
-      } as const;
-      for (const [key, value] of Object.entries(paths)) {
-        const trimmed = value.trim();
-        if (trimmed) config[key] = trimmed;
+      config.protocol = form.protocol;
+      if (addingContentV2) {
+        config.client_id = form.client_id.trim();
+      } else {
+        const paths = {
+          inspect_path: form.inspect_path,
+          draft_path: form.draft_path,
+          publish_path: form.publish_path,
+          status_path: form.status_path,
+        } as const;
+        for (const [key, value] of Object.entries(paths)) {
+          const trimmed = value.trim();
+          if (trimmed) config[key] = trimmed;
+        }
       }
     } else if (addingZernio) {
       config.credential_source = 'vault';
@@ -485,7 +494,7 @@ export default function ConnectionsPage() {
         footer={
           <>
             <Button disabled={create.pending} onClick={closeDialog}>انصراف</Button>
-            <Button variant="primary" pending={create.pending} disabled={requiresKey && !form.secret.trim()} onClick={() => void create.run()}>
+            <Button variant="primary" pending={create.pending} disabled={(requiresKey && !form.secret.trim()) || (addingCms && !form.base_url.trim()) || (addingContentV2 && !form.client_id.trim())} onClick={() => void create.run()}>
               افزودن و آزمون
             </Button>
           </>
@@ -518,9 +527,18 @@ export default function ConnectionsPage() {
           ) : null}
           {addingCms ? (
             <>
+              <Field label="نسخهٔ قرارداد سایت">
+                {(props) => (
+                  <select {...props} className="select" value={form.protocol}
+                    onChange={(event) => setForm((previous) => ({ ...previous, protocol: event.target.value, secret: '' }))}>
+                    <option value="studio-article-v1">قرارداد قدیمی v1</option>
+                    <option value="content-article-v2">Content API v2 — OAuth سرویس (آزمایشی)</option>
+                  </select>
+                )}
+              </Field>
               <Field
                 label="نشانی پایهٔ HTTPS API"
-                hint="فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."
+                hint={addingContentV2 ? "مبدأ HTTPS آزمایشی که اپراتور سرور مجاز کرده است." : "فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."}
               >
                 {(props) => (
                   <input
@@ -534,6 +552,22 @@ export default function ConnectionsPage() {
                   />
                 )}
               </Field>
+              {addingContentV2 ? (
+                <>
+                  <Banner tone="info">
+                    شناسه و راز سرویس صادرشده برای همین برند را وارد کنید؛ رمز حساب مدیر سایت لازم نیست.
+                    در این برش فقط آزمون خواندنی اتصال فعال است و انتشار همچنان مسدود است.
+                  </Banner>
+                  <Field label="Client ID">
+                    {(props) => (
+                      <input {...props} className="input input--ltr" dir="ltr" required
+                        maxLength={64} value={form.client_id}
+                        onChange={(event) => setForm((previous) => ({ ...previous, client_id: event.target.value }))} />
+                    )}
+                  </Field>
+                </>
+              ) : (
+              <>
               <Field label="مسیر سلامت" optional hint="پیش‌فرض /studio/v1/health">
                 {(props) => (
                   <input
@@ -582,6 +616,8 @@ export default function ConnectionsPage() {
                   />
                 )}
               </Field>
+              </>
+              )}
             </>
           ) : null}
           {addingZernio ? (
@@ -592,7 +628,7 @@ export default function ConnectionsPage() {
           ) : null}
           {adding?.manifest.is_sample ? null : (
             <Field
-              label={addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
+              label={addingContentV2 ? 'Client Secret' : addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
               required={requiresKey}
               optional={!requiresKey}
               hint="کلید در انبار امن سرور رمزگذاری می‌شود و پس از ذخیره نمایش داده نمی‌شود؛ نیازی به فایل یا مسیر env نیست."

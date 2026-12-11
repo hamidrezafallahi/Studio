@@ -70,3 +70,6 @@ ADR-036 (accepted direction; implementation in progress): Zernio is one publishi
 
 ## T04 — deployment proposal (2026-12-11)
 T04-D01–D08 are proposed deployment decisions, not accepted implementation or changes to ADR-036. Two Studio images (dashboard + shared runtime), independent API/worker/migrator containers, PostgreSQL 18, persistent assets, external KEK, one poller, private network/HTTPS, explicit release/backup gates. No SQL migration or provider changes in design. See [T04 deployment design](../implementation/T04-DOCKER-DEPLOYMENT.md) for alternatives, evidence and consequences. Allocate permanent ADR identifiers after review to avoid concurrent T03 numbering conflicts.
+
+## T05.2A — site-owned capabilities (2026-12-11)
+ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
