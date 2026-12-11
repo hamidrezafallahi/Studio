@@ -1,0 +1,118 @@
+name: T04 registry candidate (no push)
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.dockerignore'
+      - 'infra/docker/**'
+      - '.github/workflows/t04-registry.yml'
+      - 'apps/**'
+      - 'packages/**'
+      - 'agents/**'
+      - 'config/**'
+      - 'workflows/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: t04-registry-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  registry-contract:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.4.0'
+      - run: docker compose version && node --test infra/docker/scripts/registry-lock.test.mjs infra/docker/scripts/registry-scan-gate.test.mjs
+  registry-images:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [runtime, dashboard]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.4.0'
+      - name: Build exact candidate without pushing
+        env:
+          TARGET: ${{ matrix.target }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/registry-evidence"
+          E="$RUNNER_TEMP/registry-evidence"
+          docker version > "$E/docker-version.txt"
+          docker buildx version > "$E/buildx-version.txt"
+          docker pull --platform linux/amd64 node:26.15.0-bookworm-slim
+          BASE=$(docker image inspect --format '{{index .RepoDigests 0}}' node:26.15.0-bookworm-slim)
+          [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
+          REV=$(git rev-parse HEAD)
+          VERSION=$(node -p "require('./package.json').version")
+          printf 'checkout=%s\npr_head=%s\nbase=%s\nplatform=linux/amd64\nversion=%s\n' "$REV" "$PR_HEAD" "$BASE" "$VERSION" > "$E/source.txt"
+          docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
+            --target "$TARGET" --build-arg "NODE_IMAGE=$BASE" \
+            --label "org.opencontainers.image.revision=$REV" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/hamidrezafallahi/Studio" \
+            --metadata-file "$E/build.json" --tag "studio-$TARGET:registry-ci" -f infra/docker/Dockerfile .
+          docker image inspect "studio-$TARGET:registry-ci" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}} {{.Size}}' > "$E/image.txt"
+      - name: Smoke candidate (no app startup, credentials or network)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          IMAGE="studio-$TARGET:registry-ci"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" -e 'if(process.getuid()===0)process.exit(1)'
+          if [ "$TARGET" = runtime ]; then
+            docker run --rm --network none --entrypoint node "$IMAGE" -e 'for(const p of ["apps/api/src/main.ts","apps/worker/src/main.ts","infra/docker/scripts/migrate.ts","packages/data/migrations/0007_zernio_media.sql"]){if(!require("node:fs").existsSync(p))throw Error(p)}'
+            docker run --rm --network none --entrypoint /usr/bin/chromium "$IMAGE" --version
+            docker run --rm --network none --entrypoint /usr/bin/ffmpeg "$IMAGE" -version
+          else
+            docker run --rm --network none --entrypoint node "$IMAGE" -e 'if(!require("node:fs").existsSync("apps/dashboard/server.js"))process.exit(1)'
+          fi
+      - name: Install checksum-pinned scanner
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz' -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+      - name: SBOM and security gates
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          IMAGE="studio-$TARGET:registry-ci"
+          E="$RUNNER_TEMP/registry-evidence"
+          trivy --version > "$E/scanner-version.txt"
+          trivy image --image-src docker --timeout 10m --format cyclonedx --output "$E/sbom.cdx.json" "$IMAGE"
+          trivy image --image-src docker --timeout 10m --scanners vuln --format json --output "$E/vulnerabilities.json" "$IMAGE"
+          # Do not publish raw secret findings (may contain sensitive values).
+          if ! trivy image --image-src docker --timeout 10m --scanners secret --exit-code 1 --format json --output "$RUNNER_TEMP/secret-scan.json" "$IMAGE"; then
+            echo "Secret scan failed or detected a finding; no raw output uploaded"
+            exit 1
+          fi
+          node infra/docker/scripts/registry-scan-gate.mjs "$E/vulnerabilities.json"
+      - name: Record candidate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: registry-evidence-${{ matrix.target }}
+          path: ${{ runner.temp }}/registry-evidence/
+          if-no-files-found: error
+          retention-days: 14

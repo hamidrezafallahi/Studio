@@ -70,3 +70,7 @@ See [DR runbook](../../docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md) and
 
 ### T04.2F review
 Linux backup/recovery workspace requires operator ownership and no group/other permissions. Capture validates strict USTAR/PGDMP before COMPLETE. Recovery validates both passes and uses an isolated non-superuser temporary import role (removed before acceptance). Owner Windows smoke 9/10, symlink fixture EPERM; full Windows drill optional for Linux deployment. Review gates remain open.
+
+
+## T04.3A — registry candidate foundation (2026-12-11)
+PR #5 merged after owner approval at a67e776; CI 48828730340 45/45, no fail/skip. T04.2H remains pending, no production readiness. Independent T04.3 branch from that master. Added no-push build/scan/SBOM CI for both existing Docker targets, strict release inventory validation, pull-only Compose overlay (config only, normal worker behavior unchanged), and focused tests. Linux amd64 initial candidate assumption; actual destination architecture, registry namespace/visibility, scoped credentials, license review, verified immutable release workflow, pull/rollback and independent review remain gates. No actual publication, secrets, service startup or deployment. CI pending. See T04.3-REGISTRY.md. Next B only after candidate results and owner registry decisions.
