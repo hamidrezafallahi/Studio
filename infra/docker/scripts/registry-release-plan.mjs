@@ -8,7 +8,7 @@ const ns=/^[a-z0-9][a-z0-9_-]{1,39}$/;
 const semver=/^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/;
 export async function planRelease(request) {
   requireMatch(exact(request,['format','namespace','release','source_commit','postgres_digest','runtime','dashboard'])&&
-    request.format===1&&ns.test(request.namespace)&&semver.test(request.release)&&commit.test(request.source_commit)&&digest.test(request.postgres_digest),
+    request.format===1&&typeof request.namespace==='string'&&ns.test(request.namespace)&&typeof request.release==='string'&&semver.test(request.release)&&typeof request.source_commit==='string'&&commit.test(request.source_commit)&&typeof request.postgres_digest==='string'&&digest.test(request.postgres_digest),
     'Invalid release request');
   const result={};const risk={};
   for(const role of ['runtime','dashboard']){

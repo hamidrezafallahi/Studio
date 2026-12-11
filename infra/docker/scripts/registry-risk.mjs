@@ -32,7 +32,7 @@ export function assessRisk({candidate,report,pin},approvalBytes,approvalPin,now=
   const entries=new Map();
   for(const e of a.entries){
     requireMatch(exact(e,['target','cve','package','version','severity','disposition','evidence','justification','controls'])&&
-      str(e.target,512)&&cve.test(e.cve)&&token.test(e.package)&&str(e.version,128)&&
+      str(e.target,512)&&typeof e.cve==='string'&&cve.test(e.cve)&&typeof e.package==='string'&&token.test(e.package)&&str(e.version,128)&&
       ['HIGH','CRITICAL'].includes(e.severity)&&['AFFECTED','NOT_AFFECTED_WITH_EVIDENCE'].includes(e.disposition)&&
       str(e.evidence)&&str(e.justification)&&Array.isArray(e.controls)&&e.controls.length>0&&e.controls.length<=16&&e.controls.every(x=>str(x,512)),
       'Invalid per-CVE approval entry');

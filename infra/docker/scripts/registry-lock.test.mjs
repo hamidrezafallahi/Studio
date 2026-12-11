@@ -48,3 +48,25 @@ test('format 2 uses one private Docker Hub repository, distinct digests, no tags
   assert.throws(()=>validateReleaseLock({...v,images:{...v.images,runtime:'docker.io/sample-owner/studio:runtime-0.1.0'}}));
   assert.throws(()=>validateReleaseLock({...v,format:1}));
 });
+
+test('format 2 current and previous pinned inventories resolve independently without build or service startup',()=>{
+ const current=sample();current.format=2;
+ current.images.runtime='docker.io/sample-owner/studio@sha256:'+a;
+ current.images.dashboard='docker.io/sample-owner/studio@sha256:'+b;
+ const previous=structuredClone(current);previous.release='0.0.9';previous.source_commit='f'.repeat(40);
+ previous.images.runtime='docker.io/sample-owner/studio@sha256:'+'1'.repeat(64);
+ previous.images.dashboard='docker.io/sample-owner/studio@sha256:'+'2'.repeat(64);
+ for(const lock of [current,previous]){
+  const bytes=Buffer.from(JSON.stringify(lock));
+  const pin=createHash('sha256').update(bytes).digest('hex');
+  const v=verifyReleaseLock(bytes,pin,lock.source_commit);
+  const env={...process.env,STUDIO_SECRETS_DIR:'/tmp/studio-registry-test-placeholder',
+    STUDIO_RUNTIME_IMAGE:v.images.runtime,STUDIO_DASHBOARD_IMAGE:v.images.dashboard,STUDIO_POSTGRES_IMAGE:v.images.postgres};
+  const config=JSON.parse(execFileSync('docker',['compose','--env-file','/dev/null','-p','studio-registry-check','-f','infra/docker/compose.yml','-f','infra/docker/compose.registry.yml','config','--format','json'],{encoding:'utf8',env}));
+  for(const [name,service] of Object.entries(config.services)){
+   assert.equal(service.build,undefined);
+   assert.equal(service.image,name==='postgres'?v.images.postgres:name==='dashboard'?v.images.dashboard:v.images.runtime);
+  }
+  assert.throws(()=>verifyReleaseLock(bytes,pin,lock===current?previous.source_commit:current.source_commit));
+ }
+});

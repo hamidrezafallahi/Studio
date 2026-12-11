@@ -53,7 +53,7 @@ export async function evidenceHash(dir,role) {
 export async function recordCandidate(dir,role,run,attempt) {
   const source=Object.fromEntries((await readFile(join(dir,'source.txt'),'utf8')).trim().split('\n').map(l=>l.split('=')));
   const [id,platform,user]=(await readFile(join(dir,'image.txt'),'utf8')).trim().split(/\s+/);
-  requireMatch(platform==='linux/amd64' && user==='1000:1000','Unexpected image platform/user');
+  requireMatch(platform==='linux/amd64' && user==='node','Unexpected image platform/user');
   const raw=await readFile(join(dir,'manifest.json'));
   const scan=await readFile(join(dir,'vulnerabilities.json'));
   evaluate(JSON.parse(scan),id,'studio-'+role+':registry-ci');

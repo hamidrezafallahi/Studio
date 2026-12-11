@@ -30,3 +30,7 @@ test('OCI digest is raw manifest hash, not image config ID; reject wrong config 
  const bytes=Buffer.from(JSON.stringify(manifest));assert.equal(manifestBinding(bytes,i),'sha256:'+sha256(bytes));
  assert.throws(()=>manifestBinding(bytes,m));assert.throws(()=>manifestBinding(Buffer.from(JSON.stringify({...manifest,mediaType:'application/vnd.oci.image.index.v1+json'})),i));
 });
+
+test('approval cannot use array coercion for package or CVE',()=>{
+ for(const patch of [{package:[entry.package]},{cve:[entry.cve]}])assert.throws(()=>check({...approval(),entries:[{...entry,...patch}]}));
+});
