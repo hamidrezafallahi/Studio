@@ -23,7 +23,7 @@ node "$studio/infra/docker/scripts/init-secrets.mjs" "$STUDIO_SECRETS_DIR"
 for f in db_admin db_app db_migrator master_key; do
   chmod 0444 "$STUDIO_SECRETS_DIR/$f"
 done
-for f in luca_db_admin luca_content_db luca_identity_db luca_jwt luca_reader luca_seed luca_pfx_password; do
+for f in luca_db_admin luca_content_db luca_identity_db luca_jwt luca_reader luca_reader_rotated luca_seed luca_pfx_password; do
   openssl rand -hex 32 > "$T05_DIR/$f"
 done
 for purpose in tls signing encryption; do
@@ -91,6 +91,23 @@ trap 'exit 143' TERM
 trigger="$("${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_trigger WHERE tgrelid='public.action_intents'::regclass AND tgname='action_intents_receipt_write_once' AND tgfoid='app.guard_article_receipt_commitment()'::regprocedure AND tgenabled='O' AND NOT tgisinternal")"
 [[ "$trigger" == 1 ]]
 "${compose[@]}" run --rm --no-deps probe
+# Operator-only lifecycle against this newly provisioned, disposable reader.
+# Inspect aggregate token state, never token payloads, hashes or credentials.
+assert_revoked_tokens() {
+  local result
+  result="$("${compose[@]}" exec -T luca-postgres psql -X -U postgres -d luca_identity_stage -At -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN count(*) > 0 AND count(*) FILTER (WHERE t.\"Status\" IS DISTINCT FROM 'revoked') = 0 THEN 1 ELSE 0 END FROM \"OpenIddictTokens\" t JOIN \"OpenIddictApplications\" a ON a.\"Id\"=t.\"ApplicationId\" WHERE a.\"ClientId\"='t05_stage_reader'")"
+  [[ "$result" == 1 ]] || { echo 'Synthetic reader token revocation state not verified' >&2; return 1; }
+  echo 'T05 reader persisted token revocation PASS'
+}
+"${compose[@]}" run --rm --no-deps luca-provision rotate
+assert_revoked_tokens
+"${compose[@]}" run --rm --no-deps probe rotated
+"${compose[@]}" run --rm --no-deps luca-provision revoke
+assert_revoked_tokens
+permissions="$("${compose[@]}" exec -T luca-postgres psql -X -U postgres -d luca_identity_stage -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM \"OpenIddictApplications\" WHERE \"ClientId\"='t05_stage_reader' AND coalesce(\"Permissions\"::jsonb,'[]'::jsonb)='[]'::jsonb")"
+[[ "$permissions" == 1 ]]
+"${compose[@]}" run --rm --no-deps probe revoked
+echo 'T05 synthetic OAuth rotation and revocation PASS: old credential denied, new credential read-only, both revoked, persisted tokens revoked and permissions removed'
 "${compose[@]}" ps -a
 # Stop, do not delete any volume or keys. The exit trap also handles failures.
 "${compose[@]}" stop

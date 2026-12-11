@@ -32,6 +32,9 @@ for (const network of Object.values(config.networks)) {
 for (const volume of Object.values(config.volumes)) assert.ok(!volume.external && volume.name.startsWith(project + '_'));
 assert.equal(config.services['luca-api'].environment.ContentIntegration__PublishEnabled, 'false');
 assert.equal(config.services['luca-api'].environment.ContentIntegration__DelegatedApprovalEnabled, 'false');
-assert.ok(!config.services['luca-api'].secrets.some(s => s.source === 'luca_reader'));
-assert.deepEqual(config.services.probe.secrets.map(s => s.source).sort(), ['luca_ca','luca_reader']);
+for (const [name, service] of Object.entries(config.services)) {
+  const credentialMounts = (service.secrets ?? []).map(s => s.source).filter(s => ['luca_reader','luca_reader_rotated'].includes(s)).sort();
+  assert.deepEqual(credentialMounts, ['luca-provision','probe'].includes(name) ? ['luca_reader','luca_reader_rotated'] : []);
+}
+assert.deepEqual(config.services.probe.secrets.map(s => s.source).sort(), ['luca_ca','luca_reader','luca_reader_rotated']);
 console.log('T05 Compose topology PASS: four internal networks, isolated project volumes, no ports, no worker, publication disabled');

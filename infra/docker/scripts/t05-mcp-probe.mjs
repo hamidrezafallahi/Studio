@@ -48,8 +48,11 @@ const oauthResult = async (label, response) => {
   console.log('T05 OAuth ' + label + ': HTTP ' + response.status + ', code=' + code + ', reference=' + (ref ?? 'none'));
   return { payload, code };
 };
-let stage = 'readiness', session;
+const mode = process.argv[2] ?? 'initial';
+let stage = 'probe mode', session;
 try {
+  assert.ok(['initial','rotated','revoked'].includes(mode) && process.argv.length <= 3);
+  stage = 'readiness';
   assert.ok((await transport('http://api:4310/readyz')).ok);
   assert.ok((await transport(origin + '/health')).ok);
   stage = 'fixed route setup';
@@ -66,18 +69,39 @@ try {
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(anonymous.status, 401);
   stage = 'OAuth secret mount';
-  const secret = (await readFile('/run/secrets/luca_reader', 'utf8')).trim();
-  assert.match(secret, /^[a-f0-9]{64}$/);
-  const token = scope => transport(issuer + 'token', { method: 'POST', headers: {'content-type':'application/x-www-form-urlencoded'},
+  const oldSecret = (await readFile('/run/secrets/luca_reader', 'utf8')).trim();
+  const rotatedSecret = (await readFile('/run/secrets/luca_reader_rotated', 'utf8')).trim();
+  assert.match(oldSecret, /^[a-f0-9]{64}$/);
+  assert.match(rotatedSecret, /^[a-f0-9]{64}$/);
+  assert.notEqual(oldSecret, rotatedSecret);
+  const token = (scope, secret) => transport(issuer + 'token', { method: 'POST', headers: {'content-type':'application/x-www-form-urlencoded'},
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: secret, scope, resource }).toString() });
+  const deniedCredential = async (label, secret, codes) => {
+    const response = await token('articles.read', secret);
+    const { payload, code } = await oauthResult(label, response);
+    assert.ok([400,401,403].includes(response.status) && codes.includes(code));
+    assert.ok(payload && !payload.access_token && !payload.refresh_token);
+  };
+  if (mode === 'revoked') {
+    stage = 'OAuth revoked credentials';
+    const codes = ['invalid_client','unauthorized_client','invalid_request'];
+    await deniedCredential('revoked original', oldSecret, codes);
+    await deniedCredential('revoked rotated', rotatedSecret, codes);
+    console.log('T05 OAuth REVOKED PASS: both credentials denied');
+  } else {
+  const secret = mode === 'rotated' ? rotatedSecret : oldSecret;
   stage = 'OAuth reader exchange';
-  const response = await token('articles.read');
+  const response = await token('articles.read', secret);
   const { payload: authResult } = await oauthResult('reader', response);
   assert.equal(response.status, 200);
   stage = 'OAuth reader token shape';
   assert.ok(authResult && typeof authResult.access_token === 'string' && authResult.access_token.length > 0 && !authResult.refresh_token);
+  if (mode === 'rotated') {
+    stage = 'OAuth old credential after rotation';
+    await deniedCredential('rotated original', oldSecret, ['invalid_client']);
+  }
   stage = 'OAuth excess scope denial';
-  const denied = await token('articles.read articles.publish');
+  const denied = await token('articles.read articles.publish', secret);
   const { payload: denial, code } = await oauthResult('excess scope', denied);
   assert.ok([400, 403].includes(denied.status) && ['invalid_scope', 'invalid_request', 'unauthorized_client'].includes(code));
   assert.ok(denial && !denial.access_token && !denial.refresh_token);
@@ -91,6 +115,8 @@ try {
     envelope.payload.protocol === 'content-article-v2' && envelope.payload.publish_enabled === false);
   assert.deepEqual(envelope.payload.scopes, ['articles.read']);
   console.log('T05 DOCKER READ-ONLY PASS: Studio readiness, Luca fixed-route TLS, metadata, anonymous denial, scope denial, SDK discovery, ledger health; no writes');
+  if (mode === 'rotated') console.log('T05 OAuth ROTATED PASS: original credential denied, replacement read-only');
+  }
 } catch {
   console.error('T05 Docker probe failed at ' + stage);
   process.exitCode = 1;

@@ -30,6 +30,15 @@ case "$1" in
     export ServiceIdentity__Provision__ClientSecret="$(secret luca_reader)"
     exec dotnet Api.dll --t05-service-client=create
     ;;
+  rotate)
+    export ServiceIdentity__Provision__ClientId=t05_stage_reader
+    export ServiceIdentity__Provision__ClientSecret="$(secret luca_reader_rotated)"
+    exec dotnet Api.dll --t05-service-client=rotate
+    ;;
+  revoke)
+    export ServiceIdentity__Provision__ClientId=t05_stage_reader
+    exec dotnet Api.dll --t05-service-client=revoke
+    ;;
   serve) exec dotnet Api.dll ;;
   *) exit 2 ;;
 esac

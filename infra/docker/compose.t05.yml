@@ -103,7 +103,7 @@ services:
       luca-postgres: {condition: service_healthy}
   luca-provision:
     <<: *luca-runtime
-    secrets: [luca_content_db, luca_identity_db, luca_jwt, luca_tls, luca_signing, luca_encryption, luca_pfx_password, luca_seed, luca_reader]
+    secrets: [luca_content_db, luca_identity_db, luca_jwt, luca_tls, luca_signing, luca_encryption, luca_pfx_password, luca_seed, luca_reader, luca_reader_rotated]
     command: ["provision"]
     depends_on:
       luca-migrate: {condition: service_completed_successfully}
@@ -133,7 +133,7 @@ services:
     entrypoint: ["node", "infra/docker/scripts/t05-mcp-probe.mjs"]
     environment:
       NODE_EXTRA_CA_CERTS: /run/secrets/luca_ca
-    secrets: [luca_ca, luca_reader]
+    secrets: [luca_ca, luca_reader, luca_reader_rotated]
     networks: [app, mcp]
     restart: "no"
     depends_on:
@@ -166,3 +166,4 @@ secrets:
   luca_pfx_password: {file: "${T05_DIR:?run t05-stage.sh}/luca_pfx_password"}
   luca_ca: {file: "${T05_DIR:?run t05-stage.sh}/tls.crt"}
   luca_reader: {file: "${T05_DIR:?run t05-stage.sh}/luca_reader"}
+  luca_reader_rotated: {file: "${T05_DIR:?run t05-stage.sh}/luca_reader_rotated"}
