@@ -316,6 +316,8 @@ export function createExecutionService(
       let slug: unknown;
       try { slug = JSON.parse(current.text)?.slug; } catch { return null; }
       if (typeof slug !== 'string' || slug.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+      const expectedPublicUrl = authority.public_origin + '/fa/blog/' + slug;
+      if (binding.resource && binding.public_url !== expectedPublicUrl) return null;
       await faults.beforeArticleSign?.(intent.id);
       const signed = await signArticleApproval(authority, binding, {
         ...approval, expires_at: new Date(Math.min(approval.expires_at.getTime(), intent.expires_at.getTime())),
@@ -328,7 +330,7 @@ export function createExecutionService(
           !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
       const receiptHash = articleReceiptHash({ id: binding.article_id, snapshot_hash: binding.snapshot_hash,
         draft_version: binding.draft_version, external_approval_id: signed.approval_id,
-        url: authority.public_origin + '/fa/blog/' + slug });
+        url: expectedPublicUrl });
       const committed = await tx.query(
         `UPDATE action_intents SET target = jsonb_set(target, '{article_receipt_hash}', to_jsonb($2::text)), version = version + 1
           WHERE id = $1 AND state = 'executing' AND version = $3 AND NOT (target ? 'article_receipt_hash')`,

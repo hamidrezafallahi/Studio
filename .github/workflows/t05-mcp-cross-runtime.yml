@@ -52,12 +52,12 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init luca
           git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
-          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin ee1b9183c133d72f1b189411ec43bff3d61c4562
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin 954bdc79f9a82420df64babbb9ec9d76dc887c9b
           git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
       - name: Verify pinned revisions
         run: |
           test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          test "$(git -C luca rev-parse HEAD)" = "ee1b9183c133d72f1b189411ec43bff3d61c4562"
+          test "$(git -C luca rev-parse HEAD)" = "954bdc79f9a82420df64babbb9ec9d76dc887c9b"
           git -C studio rev-parse HEAD
           git -C luca rev-parse HEAD
       - uses: actions/setup-node@v4
@@ -115,12 +115,12 @@ jobs:
           assert counters is not None
           assert counters.attrib['total'] == '1' and counters.attrib['passed'] == '1'
           e = json.loads((Path(os.environ['T05_WIRE_DIR'])/'wire-evidence.json').read_text())
-          assert (e['draftRequests'], e['publishRequests'], e['successfulPublishRequests']) == (17,11,1)
-          assert (e['localDenials'], e['deniedRequests']) == (6,10)
+          assert (e['draftRequests'], e['publishRequests'], e['successfulPublishRequests']) == (18,12,1)
+          assert (e['localDenials'], e['deniedRequests']) == (6,11)
           assert e['publicIsolation'] and e['tenantIsolation'] and e['sameTokenRestored']
-          assert e['contradictoryReceipts'] == 1 and e['committedBeforeSend'] == 11
-          assert len(set(e['observed'])) == 10
-          print('Cross-runtime acceptance: 1/1 passed; 17 draft requests, 11 publish attempts, 10 denied, 1 actual publication; 6 local denials')
+          assert e['contradictoryReceipts'] == 1 and e['committedBeforeSend'] == 12
+          assert len(set(e['observed'])) == 11
+          print('Cross-runtime acceptance: 1/1 passed; 18 draft requests, 12 publish attempts, 11 denied, 1 actual publication; 6 local denials')
           PY
       - name: Clean ephemeral keys and fixture
         if: always()

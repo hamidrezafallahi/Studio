@@ -154,6 +154,7 @@ describe('T05 typed MCP profile (injected session, not SDK/live proof)', () => {
       const approved: ConnectorContext = { ...ctx,
         authorizeArticlePublish: async binding => {
           assert.equal(binding.resource, resource);
+          assert.equal(binding.public_url, origin + '/fa/blog/fixture-article');
           const approval = await signArticleApproval(authority, binding,
             { id: 'fixture-approval', approver_id: 'fixture-owner', policy_revision: 1,
               expires_at: new Date(now.getTime() + 60000) }, now);
@@ -163,6 +164,8 @@ describe('T05 typed MCP profile (injected session, not SDK/live proof)', () => {
             { key: keyPair.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(approval.signature, 'base64')), false);
           assert.equal(verify('sha256', articleApprovalMessage(binding, approval),
             { key: keyPair.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(approval.signature, 'base64')), true);
+          assert.equal(verify('sha256', articleApprovalMessage({ ...binding, public_url: 'https://other.invalid/fa/blog/fixture-article' }, approval),
+            { key: keyPair.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(approval.signature, 'base64')), false);
           signed = binding;
           return approval;
         } };

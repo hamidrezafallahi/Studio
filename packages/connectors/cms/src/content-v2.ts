@@ -333,7 +333,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
             !/^\d{1,20}$/.test(row['draft_version'])) return unknown();
         const publishKey = articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish');
         const binding: ArticlePublishBinding = {
-          origin: site.origin, ...(site.resource ? { resource: site.resource } : {}), client_id: site.clientId, article_id: draft.external_id,
+          origin: site.origin, ...(site.resource ? { resource: site.resource, public_url: site.authority.public_origin + '/fa/blog/' + String(body['slug']) } : {}), client_id: site.clientId, article_id: draft.external_id,
           content_id: input.content.content_id, revision: input.content.revision, intent_id: input.intent_id,
           content_hash: input.content.hash, snapshot_hash: String(row['snapshot_hash']), draft_key: key,
           publish_key: publishKey, draft_version: row['draft_version'], key_id: site.authority.key_id,

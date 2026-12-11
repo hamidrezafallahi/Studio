@@ -191,6 +191,8 @@ export interface ArticlePublishBinding {
   origin: string;
   /** MCP resource URI is the signature audience; absent for legacy REST. */
   resource?: string;
+  /** Exact public URL derived from the approved slug and operator authority; required for MCP v2 signature. */
+  public_url?: string;
   client_id: string;
   article_id: string;
   content_id: string;

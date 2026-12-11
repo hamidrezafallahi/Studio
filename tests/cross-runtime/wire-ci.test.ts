@@ -137,7 +137,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
 
   let draftRequests = 0, publishRequests = 0, successfulPublishRequests = 0, deniedRequests = 0, operationRequests = 0;
   const remoteDenials = ['tamper', 'expired', 'wrong-key', 'wrong-audience', 'publish-disabled',
-    'delegation-disabled', 'service-disabled', 'grant-revoked', 'foreign-client', 'remote-revision'] as const;
+    'delegation-disabled', 'service-disabled', 'grant-revoked', 'foreign-client', 'remote-revision', 'public-origin-drift'] as const;
   type Mode = typeof remoteDenials[number] | 'pause' | 'lose';
   let mode: Mode = 'pause';
   const observed = new Set<string>();
@@ -145,12 +145,12 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   let localDenials = 0;
   let tenantIsolation = false;
   let unexpectedConnectorRequests = 0;
-  const faultModes = new Set<Mode>(['publish-disabled','delegation-disabled','service-disabled','grant-revoked']);
+  const faultModes = new Set<Mode>(['publish-disabled','delegation-disabled','service-disabled','grant-revoked','public-origin-drift']);
   const keyPem = await readFile(keyPath);
   const bindingFor = (args: { article_id: number; idempotency_key: string }): ArticlePublishBinding => {
     const draft = drafts.get(String(args.article_id));
     assert.ok(draft);
-    return { origin, resource, client_id: clientId, article_id: String(args.article_id),
+    return { origin, resource, public_url: origin + '/fa/blog/' + draftSlugs.get(String(args.article_id)), client_id: clientId, article_id: String(args.article_id),
       content_id: String(draft['content_id']), revision: Number(draft['revision']),
       intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
       snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']),
@@ -163,6 +163,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   let afterDraft: (() => Promise<void>) | undefined;
   let actualEvidence: Row | undefined;
   const drafts = new Map<string, Row>();
+  const draftSlugs = new Map<string, string>();
   let scopeForFixture: { workspaceId: string; brandId: string } | undefined;
   const fetch: CmsFetch = async (raw, init) => {
     if (raw !== resource) {
@@ -259,6 +260,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       assert.equal(envelope?.['status_code'], 201);
       const receipt = envelope!['payload'] as Row;
       drafts.set(String(receipt['id']), receipt);
+      draftSlugs.set(String(receipt['id']), String(message.params.arguments.request.input.slug));
       await afterDraft?.();
     }
     if (name === 'publish_article') {
@@ -278,7 +280,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
         const draft = drafts.get(String(args.article_id))!;
         assert.ok(draft);
         const binding: ArticlePublishBinding = {
-          origin, resource, client_id: clientId, article_id: String(args.article_id),
+          origin, resource, public_url: origin + '/fa/blog/' + draftSlugs.get(String(args.article_id)), client_id: clientId, article_id: String(args.article_id),
           content_id: String(draft['content_id']), revision: Number(draft['revision']),
           intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
           snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']),
@@ -491,44 +493,44 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       assert.notEqual((await state(intent.id)).state, 'succeeded');
       assert.equal(successfulPublishRequests, 0);
     }
-    assert.equal(publishRequests, 10);
-    assert.equal(deniedRequests, 10);
+    assert.equal(publishRequests, 11);
+    assert.equal(deniedRequests, 11);
     assert.deepEqual([...observed].sort(), [...remoteDenials].sort());
     assert.ok(sameTokenRestored);
     mode = 'lose';
     const intent = await createIntent();
     await approve(intent);
     await tick();
-    assert.equal(publishRequests, 11);
+    assert.equal(publishRequests, 12);
     assert.equal(successfulPublishRequests, 1);
     assert.equal((await state(intent.id)).state, 'unknown');
     hideReceipt = true;
     await tick();
     assert.equal((await state(intent.id)).state, 'unknown');
-    assert.equal(publishRequests, 11);
+    assert.equal(publishRequests, 12);
     hideReceipt = false;
     contradictReceipt = true;
     h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     assert.equal(contradictoryReceipts, 1);
     assert.equal((await state(intent.id)).state, 'unknown');
-    assert.equal(publishRequests, 11);
+    assert.equal(publishRequests, 12);
     contradictReceipt = false;
     h.clock.now = new Date(h.clock.now.getTime() + 5 * 60_000);
     await tick();
     const done = await state(intent.id);
     assert.equal(done.state, 'succeeded');
     assert.equal(done.result?.verification, 'reconciled');
-    assert.equal(publishRequests, 11);
-    assert.equal(draftRequests, 17);
+    assert.equal(publishRequests, 12);
+    assert.equal(draftRequests, 18);
     assert.ok(operationRequests >= 2);
     assert.ok(actualEvidence);
     assert.equal(unexpectedConnectorRequests, 0);
-    assert.equal(committedBeforeSend, 11);
+    assert.equal(committedBeforeSend, 12);
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
       publicIsolation: true, sameTokenRestored, contradictoryReceipts, committedBeforeSend, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
-    console.log('T05 cross-runtime worker PASS: 6 local denials, 10 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
+    console.log('T05 cross-runtime worker PASS: 6 local denials, 11 actual server denials, public/tenant isolation, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });

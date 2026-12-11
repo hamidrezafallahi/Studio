@@ -70,7 +70,7 @@ it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') 
       assert.ok(draft);
       const approval = body['approval'] as SignedArticleApproval;
       const binding: ArticlePublishBinding = {
-        origin, ...(mcp ? { resource } : {}), client_id: clientId, article_id: String(draft['id']), content_id: String(draft['content_id']),
+        origin, ...(mcp ? { resource, public_url: origin + '/fa/blog/' + String(draft['slug']) } : {}), client_id: clientId, article_id: String(draft['id']), content_id: String(draft['content_id']),
         revision: Number(draft['revision']), intent_id: String(draft['intent_id']), content_hash: String(draft['content_hash']),
         snapshot_hash: String(draft['snapshot_hash']), draft_key: String(draft['draft_key']), publish_key: key,
         draft_version: String(draft['draft_version']), key_id: keyId,

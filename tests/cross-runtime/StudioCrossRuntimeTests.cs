@@ -164,23 +164,34 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal("POST", http.Request.Method);
             Assert.Equal(IPAddress.Loopback, http.Connection.RemoteIpAddress);
             var fault = value.ToString();
-            Assert.True(fault is "publish-disabled" or "delegation-disabled" or "service-disabled" or "grant-revoked");
+            Assert.True(fault is "publish-disabled" or "delegation-disabled" or "service-disabled" or "grant-revoked" or "public-origin-drift");
             Assert.True(faults.TryAdd(fault, 1), "Fault repeated");
             var setting = fault switch
             {
                 "publish-disabled" => "ContentIntegration:PublishEnabled",
                 "delegation-disabled" => "ContentIntegration:DelegatedApprovalEnabled",
                 "service-disabled" => "AgentInterface:ServiceEnabled",
+                "public-origin-drift" => "ContentIntegration:PublicBaseUrl",
                 _ => null
             };
             await using var mutationScope = app.Services.CreateAsyncScope();
             var manager = mutationScope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             object? application = null;
             var permission = Permissions.Prefixes.Resource + resource;
+            string? oldSetting = null;
             if (setting is not null)
             {
-                Assert.True(app.Configuration.GetValue<bool>(setting));
-                app.Configuration[setting] = "false";
+                oldSetting = app.Configuration[setting];
+                if (fault == "public-origin-drift")
+                {
+                    Assert.Equal(origin + "/", oldSetting);
+                    app.Configuration[setting] = "https://different-public-origin.invalid/";
+                }
+                else
+                {
+                    Assert.True(app.Configuration.GetValue<bool>(setting));
+                    app.Configuration[setting] = "false";
+                }
             }
             else
             {
@@ -194,7 +205,7 @@ public sealed class StudioCrossRuntimeTests
             try { await next(http); }
             finally
             {
-                if (setting is not null) app.Configuration[setting] = "true";
+                if (setting is not null) app.Configuration[setting] = oldSetting;
                 else
                 {
                     var descriptor = new OpenIddictApplicationDescriptor();
@@ -263,7 +274,7 @@ public sealed class StudioCrossRuntimeTests
             await using var verify = new AppDbContext(dbOptions);
             var links = await verify.ArticleIntegrationLinks.Include(x => x.Blog)
                 .Where(x => x.ClientId == client).ToListAsync();
-            Assert.Equal(17, links.Count); // 6 local denials, 10 server denials, 1 successful publication
+            Assert.Equal(18, links.Count); // 6 local denials, 11 server denials, 1 successful publication
             var link = Assert.Single(links.Where(x => x.PublishedAt.HasValue));
             Assert.Equal(1, links.Count(x => x.Blog.IsActive));
             Assert.All(links.Where(x => x.Id != link.Id), x =>
@@ -284,23 +295,23 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal(e.GetProperty("signatureHash").GetString(), link.ApprovalSignatureHash);
             Assert.Equal(keyId, link.ApprovalKeyId);
             Assert.Null(link.ApprovedBy);
-            Assert.Equal(11, e.GetProperty("publishRequests").GetInt32());
-            Assert.Equal(10, e.GetProperty("deniedRequests").GetInt32());
-            Assert.Equal(4, faults.Count);
+            Assert.Equal(12, e.GetProperty("publishRequests").GetInt32());
+            Assert.Equal(11, e.GetProperty("deniedRequests").GetInt32());
+            Assert.Equal(5, faults.Count);
             Assert.Equal(6, e.GetProperty("localDenials").GetInt32());
             Assert.True(e.GetProperty("publicIsolation").GetBoolean());
             Assert.True(e.GetProperty("tenantIsolation").GetBoolean());
             Assert.True(e.GetProperty("sameTokenRestored").GetBoolean());
             Assert.Equal(1, e.GetProperty("successfulPublishRequests").GetInt32());
-            Assert.Equal(17, e.GetProperty("draftRequests").GetInt32());
+            Assert.Equal(18, e.GetProperty("draftRequests").GetInt32());
             var approval = new SignedArticleApproval(keyId, link.ExternalApprovalId, link.ExternalApproverId,
                 e.GetProperty("policyRevision").GetInt32(), e.GetProperty("draftVersion").GetString(),
                 e.GetProperty("issuedAt").GetInt64(), e.GetProperty("expiresAt").GetInt64(), null);
-            var canonical = ArticleApprovalAuthority.Message(resource, link, link.PublishKey!, approval);
+            var canonical = ArticleApprovalAuthority.Message(resource, link, link.PublishKey!, approval, origin + "/fa/blog/" + link.Blog.Slug);
             Assert.Equal(e.GetProperty("canonicalHash").GetString(), Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant());
             Assert.Equal(origin + "/fa/blog/" + link.Blog.Slug, e.GetProperty("url").GetString());
             Assert.Equal(0, await verify.ArticleIntegrationLinks.CountAsync(x => x.ClientId == reader || x.ClientId == legacy || x.ClientId == foreign));
-            Console.WriteLine("T05 cross-runtime DB PASS: 17 drafts, 1 active article, 1 published ledger, identical canonical SHA-256; 4 actual server fault transitions");
+            Console.WriteLine("T05 cross-runtime DB PASS: 18 drafts, 1 active article, 1 published ledger, identical canonical SHA-256; 5 actual server fault transitions");
         }
         finally
         {

@@ -43,9 +43,11 @@ export function articleOperationKey(connectionId: string, raw: string, kind: 'dr
 }
 type ApprovalFields = Omit<SignedArticleApproval, 'signature'>;
 export function articleApprovalMessage(b: ArticlePublishBinding, a: ApprovalFields): Buffer {
-  const values = ['content-approval-v1', b.resource ?? b.origin, b.client_id, b.article_id, b.content_id, b.revision,
+  if (b.resource && !b.public_url) throw new Error('Missing MCP public destination');
+  const values = [b.resource ? 'content-approval-v2' : 'content-approval-v1', b.resource ?? b.origin, b.client_id, b.article_id, b.content_id, b.revision,
     b.intent_id, b.content_hash, b.snapshot_hash, b.draft_key, b.publish_key, b.draft_version,
-    a.approval_id, a.approver_id, a.policy_revision, a.issued_at, a.expires_at, a.key_id].map(String);
+    a.approval_id, a.approver_id, a.policy_revision, a.issued_at, a.expires_at, a.key_id,
+    ...(b.resource ? [b.public_url!] : [])].map(String);
   if (values.some(v => !v || /[\r\n]/.test(v))) throw new Error('Invalid approval binding');
   return Buffer.from(values.join('\n'), 'utf8');
 }
@@ -56,6 +58,11 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
       authority.origin !== binding.origin || authority.resource !== binding.resource ||
       (binding.resource !== undefined && binding.resource !== binding.origin + MCP_RESOURCE_PATH) || authority.client_id !== binding.client_id ||
       authority.key_id !== binding.key_id) return null;
+  if (binding.resource) {
+    const prefix = authority.public_origin + '/fa/blog/';
+    if (!binding.public_url?.startsWith(prefix) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(binding.public_url.slice(prefix.length)) ||
+        binding.public_url.slice(prefix.length).length > 200) return null;
+  }
   try {
     const pem = await readFile(authority.private_key_path);
     if (pem.length > 16384) return null;
