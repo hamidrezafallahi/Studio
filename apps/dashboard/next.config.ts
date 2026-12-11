@@ -10,6 +10,8 @@ const here = dirname(fileURLToPath(import.meta.url));
  * مرورگر هیچ رازی نگه نمی‌دارد و کوکی نشست HttpOnly است.
  */
 const nextConfig: NextConfig = {
+  output: 'standalone',
+  outputFileTracingRoot: join(here, '..', '..'),
   // قراردادهای مشترک مستقیماً از سورس TypeScript خوانده می‌شوند.
   transpilePackages: ['@studio/contracts'],
   turbopack: { root: join(here, '..', '..') },
