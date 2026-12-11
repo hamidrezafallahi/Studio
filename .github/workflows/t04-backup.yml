@@ -1,0 +1,19 @@
+name: T04 backup manifest
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'infra/docker/scripts/backup-manifest*.mjs'
+      - '.github/workflows/t04-backup.yml'
+permissions:
+  contents: read
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - run: node --test infra/docker/scripts/backup-manifest.test.mjs

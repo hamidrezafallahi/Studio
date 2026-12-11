@@ -73,3 +73,7 @@ T04-D01–D08 are proposed deployment decisions, not accepted implementation or 
 
 ## T05.2A — site-owned capabilities (2026-12-11)
 ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
+
+
+## T04.2 — backup/restore (2026-12-11)
+Proposed T04-D08 refinement: cold quiesced logical PostgreSQL + assets backup, authenticated encrypted data bundle, separately held Vault key and credentials, isolated restore with worker disabled and reconciliation before resume. Inner manifest v1 implemented as first slice; not proof of operational backup. Reject live overwrite, uncoordinated online snapshots and automatic replay. No schema migration. See [T04.2](../implementation/T04-BACKUP-RESTORE.md).

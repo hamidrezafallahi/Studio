@@ -469,3 +469,13 @@ Owner pulled 57e4e5f successfully; merged build failed in dashboard build, not i
 
 ### T04.1-Integration — acceptance of staging foundation (2026-12-11)
 Owner rebuilt both runtime and dashboard images successfully in 54.8s after the pnpm workspace fix (18e8973; tested branch head 7724699). Runtime manifest list sha256:ebd8aaf007b3893122778472a455b304c1de7b480b48c69d48857daa6cacec34. Compose up succeeded: PostgreSQL/API/dashboard healthy, bootstrap/migrate exited 0, worker running (no worker healthcheck). Migration: 0 applied, schema 0007. Actual HtmlRenderer synthetic smoke PASS in both API and worker (PNG 128x96, CDP measurement verified). Dashboard health confirmed on a second ps -a after startup. Evidence from owner Docker Desktop Linux container console, not independently run by agent. Previous shared-volume/Vault fixture verification passed before integration; cleanup, full DB-backed Vault/asset workflow, authenticated dashboard interaction on integrated revision and real worker job processing not confirmed. Master 797793b unchanged at review, PR #2 clean and zero commits behind. Owner authorized merging staging foundation after dashboard health gate; no production promotion. Only documentation changed after this tested revision. T04.1 integration gate passed for staging; T04 remains open for backup/restore (T04.2), security review of seccomp and native Linux, registry/CI, HTTPS, controlled provider egress and full workflow acceptance. No real credentials, external publish or spend. T05.2B PR #4 is separate.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2A
+- **هدف برش:** versioned inner backup manifest, integrity checks, separate restore design.
+- **فایل‌های اصلی:** `infra/docker/scripts/backup-manifest.mjs`, `backup-manifest.test.mjs`, `.github/workflows/t04-backup.yml`, `docs/implementation/T04-BACKUP-RESTORE.md` and append-only shared docs.
+- **فرمان آزمون:** `node --test infra/docker/scripts/backup-manifest.test.mjs` — pending CI; no local pass claimed.
+- **محیط:** connector writes; chat sandbox Node 22.16, no Docker; CI Node 26.4; synthetic fixtures only.
+- **نتیجه:** partial. Base 00731ea, branch `infra/t04.2-backup-restore`; commit is the Git revision containing this entry. Draft PR to be opened; no merge.
+- **مانع:** actual PostgreSQL/assets capture, encryption/key custody, retention and isolated restore not yet implemented; no Docker evidence.
+- **برش بعدی:** focused CI then T04.2B guarded backup workflow, no T05 branch or production changes.
