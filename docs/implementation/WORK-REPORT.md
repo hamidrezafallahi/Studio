@@ -517,3 +517,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial; recovery only, roles NOLOGIN, no worker/API/Telegram/egress, distinct volumes. PR #5 draft; no T05/master/production writes.
 - **مانع:** DB-backed Vault, asset reference validation, actual Studio migrations/roles and job safety, key custody/off-host/Windows drill pending.
 - **بعدی:** validate C.2 CI then synthetic real schema and Vault/job-safety gates.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2D
+- **هدف:** actual Studio DB schema, Vault and asset recovery plus job/Telegram quarantine proof.
+- **فایل‌ها:** `backup-studio-fixture.integration.mjs`, `backup-capture.integration.mjs`, append-only docs.
+- **آزمون:** C.2 run 48805405452 success at 59520cb; D full schema test pending in CI; no local Docker.
+- **نتیجه:** partial / in_progress. Same PR #5, same branch; no app/network/signing/T05 changes. Synthetic SQL fixture and real Vault/AssetStore classes, no owner key or actual publication.
+- **مانع:** D CI, DR runbook, independent security review, owner-side Windows/native drill, off-host inventory/key custody/retention, reconciliation before future cutover.
+- **بعدی:** validate D, fix any failure, write runbook and report acceptance limits.

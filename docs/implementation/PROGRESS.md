@@ -100,3 +100,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2C.2 — 2026-12-11
 - C.1 first CI 48804649648 failed 2 USTAR tests; fixed in 001d912; [48804761712](https://github.com/hamidrezafallahi/Studio/actions/runs/48804761712) both jobs success. C.2 disposable restore implementation and integration test added; CI pending. No owner data, no app startup, no live cutover.
+
+
+### T04.2D — 2026-12-11
+- C.2 restore CI passed [48805405452](https://github.com/hamidrezafallahi/Studio/actions/runs/48805405452) at 59520cb. D real migrations, DB-backed Vault/asset and recovered job/Telegram quarantine tests added; CI pending. No real credentials or publishing.

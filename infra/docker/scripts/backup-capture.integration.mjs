@@ -10,11 +10,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
 import { restoreDisposable } from './backup-restore-disposable.mjs';
+import { seedStudio, verifyStudio } from './backup-studio-fixture.integration.mjs';
 
 const docker = (args, options={}) => execFileSync('docker',args,{stdio:['pipe','pipe','pipe'],timeout:120000,...options});
 const query = (pg, sql, db='studio') => docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'}).trim();
 
-test('real PG18 and Assets capture, quiescence gates and isolated restore',{timeout:360000},async t=>{
+test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated restore/job safety',{timeout:360000},async t=>{
   assert.equal(process.env.GITHUB_ACTIONS,'true','disposable GitHub Actions runner required');
   assert.equal(process.env.CI,'true');
   const project='studio-t04-backup-test-'+randomBytes(6).toString('hex');
@@ -47,8 +48,7 @@ test('real PG18 and Assets capture, quiescence gates and isolated restore',{time
     if(i===59) throw new Error('PG18 did not become ready');
     await sleep(1000);
   }
-  query(pg,'CREATE DATABASE studio','postgres');
-  query(pg,"CREATE TABLE schema_migrations(version text PRIMARY KEY, checksum text NOT NULL); INSERT INTO schema_migrations VALUES('0001','"+'a'.repeat(64)+"'); CREATE TABLE backup_fixture(value text); INSERT INTO backup_fixture VALUES ('synthetic DB marker')");
+  const fixture=await seedStudio({docker,query,pg,root,mount});
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec',
     'printf "synthetic asset marker" >/var/lib/studio/assets/fixture.txt; chmod 755 /var/lib/studio/assets; chmod 644 /var/lib/studio/assets/fixture.txt']);
   for(const service of ['api','worker']){
@@ -89,31 +89,30 @@ test('real PG18 and Assets capture, quiescence gates and isolated restore',{time
   const dir=await backupStaging(options);
   const decrypt=name=>execFileSync('age',['-d','-i',identity,join(dir,name+'.age')],{maxBuffer:16*1024*1024});
   const envelope=JSON.parse(decrypt('manifest.json'));
-  assert.equal(envelope.manifest.metadata.schema_version,'0001');
+  assert.equal(envelope.manifest.metadata.schema_version,'0007');
   assert.equal(envelope.capture.source_project,project);
   assert.match(envelope.capture.runtime_image_id,/^sha256:[a-f0-9]{64}$/);
   const dump=decrypt('database.dump'), assets=decrypt('assets.tar');
   const plain=join(root,'synthetic-plain'); await mkdir(plain);
   await writeFile(join(plain,'database.dump'),dump);
   await writeFile(join(plain,'assets.tar'),assets);
-  await verifyManifest(plain,envelope.manifest,{source_commit:options.sourceCommit,schema_version:'0001'});
+  await verifyManifest(plain,envelope.manifest,{source_commit:options.sourceCommit,schema_version:'0007'});
   const toc=docker(['exec','-i','--user','postgres',pg,'pg_restore','--list'],{input:dump,encoding:'utf8'});
-  assert.match(toc,/backup_fixture/);
+  assert.match(toc,/secret_vault/);
   const text=docker(['run','--rm','-i','--network','none','--entrypoint','/bin/tar','postgres:18','-xOf','-','./fixture.txt'],{input:assets,encoding:'utf8'});
   assert.equal(text,'synthetic asset marker');
   assert.deepEqual((await readdir(dir)).sort(),['COMPLETE','assets.tar.age','database.dump.age','manifest.json.age']);
   // Restore verified data into a completely different, network-none namespace.
   const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot);
   const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
-  const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0001'});
+  const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'});
   t.after(()=>{
     try{docker(['rm','-f',restored.postgresContainer]);}catch{}
     for(const v of [restored.pgVolume,restored.assetsVolume]){try{docker(['volume','rm',v]);}catch{}}
   });
   assert.equal(restored.status,'quarantined');
   assert.notEqual(restored.assetsVolume,volume);
-  assert.equal(query(restored.postgresContainer,'SELECT value FROM backup_fixture'),'synthetic DB marker');
-  assert.equal(query(pg,'SELECT value FROM backup_fixture'),'synthetic DB marker');
+  await verifyStudio({docker,query,source:pg,restored,fixture});
   assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin"),'2');
   assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',restored.postgresContainer],{encoding:'utf8'}).trim(),'none');
   assert.equal(docker(['port',restored.postgresContainer],{encoding:'utf8'}).trim(),'');
