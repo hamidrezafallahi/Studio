@@ -246,7 +246,7 @@ export function createConnectionService(deps: StudioDeps) {
             label: body.label?.trim() || manifest.title_fa,
             status: 'needs_access',
             is_sample: manifest.is_sample,
-            auth_kind: body.provider === 'cms' && body.config?.['protocol'] === 'content-article-v2'
+            auth_kind: body.provider === 'cms' && ['content-article-v2', 'content-article-mcp-v1'].includes(String(body.config?.['protocol']))
               ? 'oauth2' : manifest.auth_kind,
             secret_ref: secretRef,
             config: body.config ?? {},

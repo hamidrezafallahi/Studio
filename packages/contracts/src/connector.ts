@@ -189,6 +189,8 @@ export type ReplyInput = z.infer<typeof ReplyInput>;
 /** Internal execution-only capability. Not a public API schema or an LLM tool. */
 export interface ArticlePublishBinding {
   origin: string;
+  /** MCP resource URI is the signature audience; absent for legacy REST. */
+  resource?: string;
   client_id: string;
   article_id: string;
   content_id: string;

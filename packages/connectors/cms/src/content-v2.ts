@@ -7,6 +7,9 @@ import type { CmsConnectorOptions } from './index.ts';
 import { pinnedHttps } from './v2-transport.ts';
 import { readArticleAuthority, articleOperationKey, type ArticleAuthority } from './approval.ts';
 import type { ArticlePublishBinding } from '@studio/contracts';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_TOOLS,
+  isApprovedMcpMetadata, readMcpEnvelope, resourceOnlyMcpFetch, type ContentMcpSession,
+  type ContentMcpTool } from './mcp-profile.ts';
 
 export const CONTENT_PROTOCOL = 'content-article-v2';
 const SCOPES = ['articles.read', 'articles.draft.write'] as const;
@@ -27,24 +30,30 @@ function result(status: ConnectorResult['status'], error_code: ErrorCode | null 
 const unknown = () => result('unknown', 'UNKNOWN_OUTCOME');
 const failed = (code: ErrorCode) => result('failed', code);
 
-interface Site { origin: string; clientId: string; authority: ArticleAuthority | null }
+interface Site { origin: string; clientId: string; authority: ArticleAuthority | null; resource?: string }
 interface Probe { site: Site; label: string; draftConfigured: boolean; publishConfigured: boolean; scopes: string[] }
 const scopesFor = (site: Site): string[] => site.authority ? [...SCOPES, 'articles.publish'] : [...SCOPES];
 
-function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions): Site {
+function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions, profile: string): Site {
   const config = ctx.connection.config;
-  if (config['protocol'] !== CONTENT_PROTOCOL || typeof config['base_url'] !== 'string' ||
+  if (config['protocol'] !== profile || typeof config['base_url'] !== 'string' ||
       typeof config['client_id'] !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(config['client_id']))
     return failValidation();
   // v2 endpoint paths are fixed by the reviewed contract, never user-overridden.
-  if (['inspect_path','draft_path','publish_path','status_path','token_url','token_path'].some(k => config[k] !== undefined))
+  if (['inspect_path','draft_path','publish_path','status_path','token_url','token_path','mcp_url','mcp_path','resource','issuer'].some(k => config[k] !== undefined))
     return failValidation();
   const url = assertPublicHttpsUrl(config['base_url']);
   if (url.pathname !== '/' || url.search || url.hash || isIP(url.hostname.replace(/^\[|\]$/g, ''))) return failValidation();
   if (isTestOnlyHostname(url.hostname) && !options.fetch) return failValidation();
-  const allowed = options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
+  const mcp = profile === CONTENT_MCP_PROFILE;
+  // No SDK installed yet: fail before metadata, secret resolution or network.
+  if (mcp && !options.mcpSessionFactory) return failValidation();
+  const allowed = mcp ? options.allowedMcpOrigins ?? (process.env['STUDIO_CONTENT_MCP_ORIGINS'] ?? '').split(',').map(s => s.trim())
+    : options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
   if (!allowed.includes(url.origin)) return failValidation();
-  return { origin: url.origin, clientId: config['client_id'], authority: readArticleAuthority(ctx.connection.id, url.origin, config['client_id']) };
+  const resource = mcp ? url.origin + MCP_RESOURCE_PATH : undefined;
+  return { origin: url.origin, clientId: config['client_id'], ...(resource ? { resource } : {}),
+    authority: readArticleAuthority(ctx.connection.id, url.origin, config['client_id'], resource) };
 }
 
 class RemoteFailure extends Error {
@@ -163,7 +172,7 @@ function publishedReceipt(row: Row, site: Site, draft: string, key: string, expe
     cost_actual: { amount_minor: 0, currency: 'IRR' }, evidence_ref: 'cms://content-article-v2/published/' + row['id'] });
 }
 
-export function createContentV2(manifest: ConnectorManifest, options: CmsConnectorOptions): ConnectorPort {
+export function createContentV2(manifest: ConnectorManifest, options: CmsConnectorOptions, profile = CONTENT_PROTOCOL): ConnectorPort {
   const transport = options.fetch ?? pinnedHttps;
 
   async function wire(ctx: ConnectorContext, site: Site, path: string, init: RequestInit,
@@ -187,13 +196,18 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
   }
 
   async function token(ctx: ConnectorContext, site: Site): Promise<string> {
+    if (site.resource) {
+      const metadata = await wire(ctx, site, MCP_METADATA_PATH, { method: 'GET', headers: { accept: 'application/json' } });
+      const issuer = await wire(ctx, site, MCP_AUTH_METADATA_PATH, { method: 'GET', headers: { accept: 'application/json' } });
+      if (!isApprovedMcpMetadata(site.resource, metadata, issuer)) throw new RemoteFailure('VALIDATION_FAILED');
+    }
     const secret = await ctx.resolveSecret();
     if (!secret) throw new RemoteFailure('AUTH_EXPIRED');
     // Fresh token per operation: no stored access/refresh tokens, no cross-tenant cache.
     const response = await wire(ctx, site, '/api/service-identity/token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'client_credentials', client_id: site.clientId,
-        client_secret: secret, scope: scopesFor(site).join(' ') }).toString(),
+        client_secret: secret, scope: scopesFor(site).join(' '), ...(site.resource ? { resource: site.resource } : {}) }).toString(),
     }, false, true);
     if (typeof response['access_token'] !== 'string' || !response['access_token'] ||
         response['access_token'].length > 32768 || /[\s\x00-\x1f\x7f]/.test(response['access_token']) ||
@@ -208,16 +222,45 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
     return wire(ctx, site, path, { method: 'GET', headers: { accept: 'application/json', authorization: 'Bearer ' + access } });
   }
 
-  async function probe(ctx: ConnectorContext, site: Site, access: string): Promise<Probe> {
+  async function openMcp(ctx: ConnectorContext, site: Site, access: string): Promise<ContentMcpSession | undefined> {
+    if (!site.resource) return undefined;
+    const signal = ctx.signal ?? new AbortController().signal;
+    const session = await options.mcpSessionFactory!({ resource: site.resource,
+      fetch: resourceOnlyMcpFetch(site.resource, access, transport, signal), signal });
+    try {
+      const names = await session.listTools();
+      const expected = site.authority ? MCP_TOOLS : MCP_TOOLS.filter(n => n !== 'publish_article');
+      if (names.length !== expected.length || new Set(names).size !== names.length || !expected.every(n => names.includes(n)))
+        throw new RemoteFailure('VALIDATION_FAILED');
+      return session;
+    } catch (error) { await session.close().catch(() => undefined); throw error; }
+  }
+  async function callMcp(site: Site, session: ContentMcpSession, name: ContentMcpTool, args: Row, write = false): Promise<Row> {
+    let envelope: ReturnType<typeof readMcpEnvelope>;
+    try { envelope = readMcpEnvelope(await session.callTool(name, args), site.clientId, site.resource!); }
+    catch { throw new RemoteFailure('UNKNOWN_OUTCOME', write); }
+    if (!envelope) throw new RemoteFailure('UNKNOWN_OUTCOME', write);
+    if (envelope.status >= 400) {
+      const code: ErrorCode = envelope.status === 403 ? 'POLICY_DENIED' : envelope.status === 404 ? 'NOT_FOUND'
+        : envelope.status === 409 ? 'CONFLICT' : envelope.status === 422 ? 'VALIDATION_FAILED' : 'PROVIDER_UNAVAILABLE';
+      // Any write failure after dispatch remains conservative until a matching receipt is available.
+      throw new RemoteFailure(code, write);
+    }
+    return envelope.payload;
+  }
+  async function probe(ctx: ConnectorContext, site: Site, access: string, session?: ContentMcpSession): Promise<Probe> {
     const requiredScopes = scopesFor(site);
-    const me = await get(ctx, site, '/api/service-identity/me', access);
-    if (me['client_id'] !== site.clientId || me['audience'] !== 'luca-content-api' ||
-        !Array.isArray(me['scopes']) || !requiredScopes.every(s => (me['scopes'] as unknown[]).includes(s)) ||
-        (me['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))))
-      throw new RemoteFailure('AUTH_EXPIRED');
-    const health = await get(ctx, site, '/api/content/v2/health', access);
+    if (!site.resource) {
+      const me = await get(ctx, site, '/api/service-identity/me', access);
+      if (me['client_id'] !== site.clientId || me['audience'] !== 'luca-content-api' ||
+          !Array.isArray(me['scopes']) || !requiredScopes.every(s => (me['scopes'] as unknown[]).includes(s)) ||
+          (me['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))))
+        throw new RemoteFailure('AUTH_EXPIRED');
+    }
+    const health = site.resource ? await callMcp(site, session!, 'content_health', {}) : await get(ctx, site, '/api/content/v2/health', access);
     if (health['ok'] !== true || health['protocol'] !== CONTENT_PROTOCOL ||
         !Array.isArray(health['scopes']) || !requiredScopes.every(s => (health['scopes'] as unknown[]).includes(s)) ||
+        (site.resource && ((health['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))) || health['approval_mode'] !== 'signed_v1')) ||
         health['media_supported'] !== false || !['site_admin', 'signed_v1'].includes(String(health['approval_mode'])))
       throw new RemoteFailure('VALIDATION_FAILED');
     return { site, label: typeof health['site_label'] === 'string' ? health['site_label'].slice(0,200) : new URL(site.origin).hostname,
@@ -228,8 +271,10 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
   }
 
   async function inspect(ctx: ConnectorContext): Promise<Probe> {
-    const site = readConfig(ctx, options);
-    return probe(ctx, site, await token(ctx, site));
+    const site = readConfig(ctx, options, profile);
+    const access = await token(ctx, site), session = await openMcp(ctx, site, access);
+    try { return await probe(ctx, site, access, session); }
+    finally { await session?.close().catch(() => undefined); }
   }
 
   return {
@@ -267,15 +312,18 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
       const wantsPublish = input.action === 'article_publish';
       if (input.action !== 'draft_write' && !wantsPublish) return failed('UNSUPPORTED_CAPABILITY');
       if (wantsPublish && !ctx.authorizeArticlePublish) return failed('UNSUPPORTED_CAPABILITY');
+      let session: ContentMcpSession | undefined;
       try {
-        const site = readConfig(ctx, options);
+        const site = readConfig(ctx, options, profile);
         if (input.target.channel !== 'website' || input.target.format !== 'article' ||
             input.target.connection_id !== ctx.connection.id) return failed('VALIDATION_FAILED');
         const body = draftBody(input), key = draftKey(ctx, input.idempotency_key);
         const access = await token(ctx, site);
-        const p = await probe(ctx, site, access);
+        session = await openMcp(ctx, site, access);
+        const p = await probe(ctx, site, access, session);
         if (!p.draftConfigured || (wantsPublish && !p.publishConfigured)) return failed('POLICY_DENIED');
-        const row = await wire(ctx, site, '/api/content/v2/articles', { method: 'POST',
+        const row = site.resource ? await callMcp(site, session!, 'create_article_draft', { request: { idempotency_key: key, input: body } }, true)
+          : await wire(ctx, site, '/api/content/v2/articles', { method: 'POST',
           headers: { accept: 'application/json', authorization: 'Bearer ' + access,
             'content-type': 'application/json', 'idempotency-key': key },
           body: JSON.stringify(body) }, true);
@@ -285,18 +333,23 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
             !/^\d{1,20}$/.test(row['draft_version'])) return unknown();
         const publishKey = articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish');
         const binding: ArticlePublishBinding = {
-          origin: site.origin, client_id: site.clientId, article_id: draft.external_id,
+          origin: site.origin, ...(site.resource ? { resource: site.resource } : {}), client_id: site.clientId, article_id: draft.external_id,
           content_id: input.content.content_id, revision: input.content.revision, intent_id: input.intent_id,
           content_hash: input.content.hash, snapshot_hash: String(row['snapshot_hash']), draft_key: key,
           publish_key: publishKey, draft_version: row['draft_version'], key_id: site.authority.key_id,
         };
         const approval = await ctx.authorizeArticlePublish!(binding);
         if (!approval) return failed('POLICY_DENIED');
-        const published = await wire(ctx, site, '/api/content/v2/articles/' + binding.article_id + '/publish', {
+        const articleId = Number(binding.article_id);
+        if (!Number.isSafeInteger(articleId) || articleId < 1 || articleId > 2147483647) return unknown();
+        const revision = { client_id: binding.client_id, revision: binding.revision, intent_id: binding.intent_id,
+          content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash, approval };
+        const published = site.resource ? await callMcp(site, session!, 'publish_article',
+          { request: { idempotency_key: publishKey, article_id: articleId, input: revision } }, true)
+          : await wire(ctx, site, '/api/content/v2/articles/' + binding.article_id + '/publish', {
           method: 'POST', headers: { accept: 'application/json', authorization: 'Bearer ' + access,
             'content-type': 'application/json', 'idempotency-key': publishKey },
-          body: JSON.stringify({ client_id: binding.client_id, revision: binding.revision,
-            intent_id: binding.intent_id, content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash, approval }),
+          body: JSON.stringify(revision),
         }, true);
         return publishedReceipt(published, site, key, publishKey, {
           id: binding.article_id, content_id: binding.content_id, revision: binding.revision,
@@ -304,19 +357,23 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
           draft_version: binding.draft_version, external_approval_id: approval.approval_id,
         });
       } catch (error) { return mapFailure(error); }
+      finally { await session?.close().catch(() => undefined); }
     },
     async getOperationStatus(ctx, input: OperationQuery) {
       const wantsPublish = input.action === 'article_publish';
       if (input.action !== 'draft_write' && !wantsPublish) return failed('UNSUPPORTED_CAPABILITY');
       if (wantsPublish && !ctx.articleOperation) return failed('UNSUPPORTED_CAPABILITY');
+      let session: ContentMcpSession | undefined;
       try {
-        const site = readConfig(ctx, options);
+        const site = readConfig(ctx, options, profile);
         if (!input.idempotency_key) return failed('VALIDATION_FAILED');
         const key = draftKey(ctx, input.idempotency_key);
         const access = await token(ctx, site);
-        await probe(ctx, site, access);
+        session = await openMcp(ctx, site, access);
+        await probe(ctx, site, access, session);
         const operationKey = wantsPublish ? articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish') : key;
-        const row = await get(ctx, site, '/api/content/v2/operations/' + operationKey, access);
+        const row = site.resource ? await callMcp(site, session!, 'get_operation_status', { request: { operation_key: operationKey } })
+          : await get(ctx, site, '/api/content/v2/operations/' + operationKey, access);
         const receipt = wantsPublish
           ? publishedReceipt(row, site, key, operationKey, { ...ctx.articleOperation })
           : draftReceipt(row, site, key);
@@ -325,7 +382,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         // A 404 may race an in-flight commit. Never turn it into a blind resend.
         if (error instanceof RemoteFailure && error.code === 'NOT_FOUND') return unknown();
         return mapFailure(error);
-      }
+      } finally { await session?.close().catch(() => undefined); }
     },
     async fetchMetrics(ctx) { return { source: 'cms', is_sample: false, fetched_at: ctx.now().toISOString(), points: [] }; },
     async listConversations() { return { items: [], next_cursor: null }; },

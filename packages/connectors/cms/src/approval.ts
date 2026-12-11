@@ -2,9 +2,11 @@ import { createHash, createPrivateKey, sign, constants } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
+import { MCP_RESOURCE_PATH } from './mcp-profile.ts';
 
 export interface ArticleAuthority {
   origin: string;
+  resource?: string;
   public_origin: string;
   client_id: string;
   key_id: string;
@@ -19,7 +21,7 @@ function exactHttpsOrigin(v: unknown): v is string {
 
 /** Deployment-owned map, keyed by immutable connection UUID, not tenant config.
  * API may see metadata; private key file mounted only in worker. */
-export function readArticleAuthority(connectionId: string, origin: string, clientId: string): ArticleAuthority | null {
+export function readArticleAuthority(connectionId: string, origin: string, clientId: string, resource?: string): ArticleAuthority | null {
   try {
     const raw = process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
     if (!raw || raw.length > 65536) return null;
@@ -27,9 +29,10 @@ export function readArticleAuthority(connectionId: string, origin: string, clien
     if (!map || !Object.hasOwn(map, connectionId)) return null;
     const row = map[connectionId] as Partial<ArticleAuthority> | null;
     if (!row || row.origin !== origin || row.client_id !== clientId || !exactHttpsOrigin(row.origin) ||
+        row.resource !== resource || (resource !== undefined && resource !== origin + MCP_RESOURCE_PATH) ||
         !exactHttpsOrigin(row.public_origin) || !id(row.key_id) || row.key_id.length > 64 ||
         typeof row.private_key_path !== 'string' || !isAbsolute(row.private_key_path)) return null;
-    return { origin: row.origin, public_origin: row.public_origin, client_id: clientId,
+    return { origin: row.origin, ...(resource ? { resource } : {}), public_origin: row.public_origin, client_id: clientId,
       key_id: row.key_id, private_key_path: row.private_key_path };
   } catch { return null; }
 }
@@ -40,7 +43,7 @@ export function articleOperationKey(connectionId: string, raw: string, kind: 'dr
 }
 type ApprovalFields = Omit<SignedArticleApproval, 'signature'>;
 export function articleApprovalMessage(b: ArticlePublishBinding, a: ApprovalFields): Buffer {
-  const values = ['content-approval-v1', b.origin, b.client_id, b.article_id, b.content_id, b.revision,
+  const values = ['content-approval-v1', b.resource ?? b.origin, b.client_id, b.article_id, b.content_id, b.revision,
     b.intent_id, b.content_hash, b.snapshot_hash, b.draft_key, b.publish_key, b.draft_version,
     a.approval_id, a.approver_id, a.policy_revision, a.issued_at, a.expires_at, a.key_id].map(String);
   if (values.some(v => !v || /[\r\n]/.test(v))) throw new Error('Invalid approval binding');
@@ -52,7 +55,8 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
   const expires = Math.min(issued + 90, Math.floor(approval.expires_at.getTime() / 1000));
   if (expires <= issued || !id(approval.id) || !id(approval.approver_id) ||
       !Number.isSafeInteger(approval.policy_revision) || approval.policy_revision < 1 ||
-      authority.origin !== binding.origin || authority.client_id !== binding.client_id ||
+      authority.origin !== binding.origin || authority.resource !== binding.resource ||
+      (binding.resource !== undefined && binding.resource !== binding.origin + MCP_RESOURCE_PATH) || authority.client_id !== binding.client_id ||
       authority.key_id !== binding.key_id) return null;
   try {
     const pem = await readFile(authority.private_key_path);

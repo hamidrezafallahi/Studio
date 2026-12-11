@@ -12,6 +12,8 @@ import type {
 } from '@studio/contracts';
 import { StudioError } from '@studio/contracts';
 import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
+import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profile.ts';
+export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
 export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, type ArticleAuthority } from './approval.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';
@@ -55,6 +57,10 @@ export interface CmsConnectorOptions {
   fetch?: CmsFetch;
   /** Explicit operator allowlist; production defaults to STUDIO_CONTENT_V2_ORIGINS. */
   allowedV2Origins?: readonly string[];
+  /** MCP has its own explicit operator allowlist. No REST fallback. */
+  allowedMcpOrigins?: readonly string[];
+  /** Internal SDK composition seam; absent until the pinned SDK passes dependency/wire review. */
+  mcpSessionFactory?: ContentMcpSessionFactory;
 }
 
 interface SiteConfig {
@@ -418,9 +424,11 @@ function createLegacyCmsConnector(options: CmsConnectorOptions = {}): ConnectorP
 export function createCmsConnector(options: CmsConnectorOptions = {}): ConnectorPort {
   const legacy = createLegacyCmsConnector(options);
   const v2 = createContentV2(cmsManifest, options);
+  const mcp = createContentV2(cmsManifest, options, CONTENT_MCP_PROFILE);
   function select(ctx: ConnectorContext): ConnectorPort {
     const protocol = ctx.connection.config['protocol'];
     if (protocol === CONTENT_PROTOCOL) return v2;
+    if (protocol === CONTENT_MCP_PROFILE) return mcp;
     if (protocol === undefined || protocol === CMS_PROTOCOL) return legacy;
     throw new StudioError('VALIDATION_FAILED', { message_fa: 'نسخهٔ قرارداد CMS پشتیبانی نمی‌شود.' });
   }
@@ -436,7 +444,7 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
     },
     async discoverCapabilities(ctx) {
       const protocol = ctx.connection.config['protocol'];
-      if (protocol !== undefined && protocol !== CMS_PROTOCOL && protocol !== CONTENT_PROTOCOL) {
+      if (protocol !== undefined && protocol !== CMS_PROTOCOL && protocol !== CONTENT_PROTOCOL && protocol !== CONTENT_MCP_PROFILE) {
         return cmsManifest.capabilities.map(c => ({
           action: c.action, status: 'unsupported', reason_code: 'UNSUPPORTED_PROTOCOL',
           limits: {}, scopes: [], evidence_url: null, verified_at: null, expires_at: null,

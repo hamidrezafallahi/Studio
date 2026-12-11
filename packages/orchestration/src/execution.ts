@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
-import { CONTENT_PROTOCOL, readArticleAuthority, articleOperationKey, signArticleApproval } from '@studio/connector-cms';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
@@ -242,19 +242,24 @@ export function createExecutionService(
   }
 
   function isContentV2(row: ConnectionRow): boolean {
-    return row.provider === 'cms' && row.config['protocol'] === CONTENT_PROTOCOL;
+    return row.provider === 'cms' && isSignedContentProtocol(row.config['protocol']);
   }
 
   function contentAuthority(row: ConnectionRow) {
     if (!isContentV2(row) || typeof row.config['base_url'] !== 'string' || typeof row.config['client_id'] !== 'string') return null;
-    try { return readArticleAuthority(row.id, new URL(row.config['base_url']).origin, row.config['client_id']); }
+    try {
+      const origin = new URL(row.config['base_url']).origin;
+      const resource = row.config['protocol'] === CONTENT_MCP_PROFILE ? origin + MCP_RESOURCE_PATH : undefined;
+      return readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+    }
     catch { return null; }
   }
 
   function destinationBinding(row: ConnectionRow): string | null {
     const authority = contentAuthority(row);
     return authority ? hashObject({ id: row.id, origin: authority.origin, client_id: authority.client_id,
-      public_origin: authority.public_origin, key_id: authority.key_id, secret_ref: row.secret_ref }) : null;
+      public_origin: authority.public_origin, key_id: authority.key_id, secret_ref: row.secret_ref,
+      ...(authority.resource ? { profile: CONTENT_MCP_PROFILE, resource: authority.resource } : {}) }) : null;
   }
 
   function articleOperation(intent: IntentRow) {
@@ -271,7 +276,7 @@ export function createExecutionService(
       if (!connection || connection.status !== 'active' || !isContentV2(connection)) return null;
       const authority = contentAuthority(connection), target = destinationBinding(connection);
       if (!authority || !target || intent.target['content_authority_binding'] !== target ||
-          binding.origin !== authority.origin || binding.client_id !== authority.client_id || binding.key_id !== authority.key_id ||
+          binding.origin !== authority.origin || binding.resource !== authority.resource || binding.client_id !== authority.client_id || binding.key_id !== authority.key_id ||
           binding.draft_key !== articleOperationKey(connection.id, intent.provider_key, 'draft') ||
           binding.publish_key !== articleOperationKey(connection.id, intent.provider_key, 'publish') ||
           binding.intent_id !== intent.id || binding.content_id !== intent.content_id ||
