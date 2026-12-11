@@ -131,3 +131,5 @@ G.3 CI 48817073159 passed 24 focused + 1 integration, 0 failed/skipped. Strength
 
 ### T04.2G.5 — final acceptance contract
 Add direct semantic recovery negative (pinned encrypted synthetic bundle missing referenced asset), dangling JSON reference capture negative, bounded archive rescans, static narrow CI/runbook regression, authoritative Linux DR runbook, decisions and README supersession. Independent re-review and native Linux operational acceptance remain open. No merge, T05, existing data or production changes; new CI pending.
+
+- T04.2G remediation implemented and CI verified at ad6120c (48818519606, 30/30, 0 failures/skips). SR-01–10 code/docs regressions; independent re-review remains OPEN, native Linux and operational owner gates remain OPEN. Stop at T04.2G; PR #5 Draft, no merge. See authoritative DR runbook and evidence/T04/backup-restore-ci.md. Evidence-only follow-up; no code change.
