@@ -18,3 +18,15 @@ test('scan gate rejects mismatched image identity or absent OS inventory',()=>{
   assert.throws(()=>evaluate(v,'sha256:'+'b'.repeat(64),tag),/expected image/);
   assert.throws(()=>evaluate({...v,Results:[{Class:'lang-pkgs',Target:'synthetic language'}]},id,tag),/OS package/);
 });
+
+test('triage counts fixed and unfixed occurrences without relaxing the gate',()=>{
+  const v={SchemaVersion:2,Results:[{Target:'synthetic',Vulnerabilities:[
+    {VulnerabilityID:'A',PkgName:'lib-a',Severity:'HIGH',FixedVersion:'2'},
+    {VulnerabilityID:'A',PkgName:'lib-b',Severity:'CRITICAL',FixedVersion:''},
+    {VulnerabilityID:'B',PkgName:'lib-a',Severity:'HIGH'},
+    {VulnerabilityID:'C',PkgName:'other',Severity:'LOW',FixedVersion:'2'}]}]};
+  const a=evaluate(v);
+  assert.equal(a.blocked,3);assert.equal(a.high,2);assert.equal(a.critical,1);
+  assert.equal(a.fixable,1);assert.equal(a.without_reported_fix,2);assert.equal(a.unique_advisories,2);
+  assert.deepEqual(a.packages,[{package:'lib-a',blocked:2,fixable:1},{package:'lib-b',blocked:1,fixable:0}]);
+});

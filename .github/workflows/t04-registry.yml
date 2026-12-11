@@ -29,13 +29,12 @@ jobs:
     outputs:
       node-image: ${{ steps.resolve.outputs.image }}
     steps:
-      - name: Resolve one experimental Trixie base for both candidates
+      - name: Resolve exact reviewed comparative Trixie base for both candidates
         id: resolve
         run: |
           set -euo pipefail
-          TAG=node:26.15.0-trixie-slim
-          docker pull --platform linux/amd64 "$TAG"
-          BASE=$(docker image inspect --format '{{index .RepoDigests 0}}' "$TAG")
+          BASE=node@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+          docker pull --platform linux/amd64 "$BASE"
           [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           echo "Candidate base: $BASE"
@@ -86,20 +85,24 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/hamidrezafallahi/Studio" \
             --metadata-file "$E/build.json" --tag "studio-$TARGET:registry-ci" -f infra/docker/Dockerfile .
           docker image inspect "studio-$TARGET:registry-ci" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}} {{.Size}}' > "$E/image.txt"
-      - name: Smoke candidate (no app startup, credentials or network)
+      - name: Smoke candidate (no API/worker, credentials or external network)
         id: smoke
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           IMAGE="studio-$TARGET:registry-ci"
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" -e 'if(process.getuid()===0)process.exit(1)'
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" -e 'if(process.getuid()!==1000 || process.getgid()!==1000)process.exit(1)'
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh "$IMAGE" -ec 'for tool in npm npx pnpm corepack yarn yarnpkg; do if command -v "$tool"; then exit 1; fi; done; test ! -e /usr/local/lib/node_modules/npm; test ! -e /usr/local/lib/node_modules/corepack; node --version'
+          docker run --rm --network none --entrypoint /usr/bin/dpkg-query "$IMAGE" -W > "$RUNNER_TEMP/registry-evidence/os-packages.txt"
           if [ "$TARGET" = runtime ]; then
             docker run --rm --network none --entrypoint node "$IMAGE" -e 'for(const p of ["apps/api/src/main.ts","apps/worker/src/main.ts","infra/docker/scripts/migrate.ts","packages/data/migrations/0007_zernio_media.sql"]){if(!require("node:fs").existsSync(p))throw Error(p)}'
+            docker run --rm --network none --entrypoint /bin/sh "$IMAGE" -ec 'test "$(id -u)" = 1000; test -w /var/lib/studio/assets; tar --version; du --version; find --version; test -x /usr/local/bin/studio-chromium; test -x /usr/bin/ffprobe'
             docker run --rm --network none --entrypoint /usr/bin/chromium "$IMAGE" --version
             docker run --rm --network none --entrypoint /usr/bin/ffmpeg "$IMAGE" -version
           else
             docker run --rm --network none --entrypoint node "$IMAGE" -e 'if(!require("node:fs").existsSync("apps/dashboard/server.js"))process.exit(1)'
+            docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" --input-type=module - < infra/docker/scripts/registry-dashboard-smoke.mjs
           fi
       - name: Install checksum-pinned scanner
         run: |
