@@ -32,3 +32,6 @@ port کانکتور: همان `ConnectorPort`؛ انتشار فقط پس از Ac
 `packages/connectors/cms/wordpress/README.md` فقط سند اختیاری است؛ adapter اجرایی ندارد.
 
 پذیرش این برش: آزمون mock (happy، auth، quota، rate limit، unknown، SSRF). اتصال زنده و لینک واقعی روی staging مالک هنوز انجام نشده است.
+
+## Content API v2 (T05.2A)
+Select protocol content-article-v2, HTTPS base_url (origin only), client_id and client secret through existing vault. Operator configures STUDIO_CONTENT_V2_ORIGINS (comma-separated exact HTTPS origins); no custom paths or secret in config. OAuth obtains a fresh token each operation. Health verifies only read; draft adapter is not yet exposed by worker/guard, article_publish denied. No v1 fallback. See [T05.2](../../../docs/implementation/T05-STUDIO-CONTENT.md) for staging gate, exact contract and limitations.
