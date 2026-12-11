@@ -23,6 +23,22 @@ concurrency:
   group: t04-registry-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  registry-base:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      node-image: ${{ steps.resolve.outputs.image }}
+    steps:
+      - name: Resolve one experimental Trixie base for both candidates
+        id: resolve
+        run: |
+          set -euo pipefail
+          TAG=node:26.15.0-trixie-slim
+          docker pull --platform linux/amd64 "$TAG"
+          BASE=$(docker image inspect --format '{{index .RepoDigests 0}}' "$TAG")
+          [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
+          printf 'image=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
+          echo "Candidate base: $BASE"
   registry-contract:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -35,6 +51,7 @@ jobs:
           node-version: '26.4.0'
       - run: docker compose version && node --test infra/docker/scripts/registry-lock.test.mjs infra/docker/scripts/registry-scan-gate.test.mjs
   registry-images:
+    needs: registry-base
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     strategy:
@@ -52,14 +69,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ needs.registry-base.outputs.node-image }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/registry-evidence"
           E="$RUNNER_TEMP/registry-evidence"
           docker version > "$E/docker-version.txt"
           docker buildx version > "$E/buildx-version.txt"
-          docker pull --platform linux/amd64 node:26.15.0-bookworm-slim
-          BASE=$(docker image inspect --format '{{index .RepoDigests 0}}' node:26.15.0-bookworm-slim)
           [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
           REV=$(git rev-parse HEAD)
           VERSION=$(node -p "require('./package.json').version")
@@ -71,6 +87,7 @@ jobs:
             --metadata-file "$E/build.json" --tag "studio-$TARGET:registry-ci" -f infra/docker/Dockerfile .
           docker image inspect "studio-$TARGET:registry-ci" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}} {{.Size}}' > "$E/image.txt"
       - name: Smoke candidate (no app startup, credentials or network)
+        id: smoke
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -100,6 +117,7 @@ jobs:
           IMAGE="studio-$TARGET:registry-ci"
           E="$RUNNER_TEMP/registry-evidence"
           trivy --version > "$E/scanner-version.txt"
+          EXPECTED_ID=$(docker image inspect "$IMAGE" --format '{{.Id}}')
           trivy image --image-src docker --timeout 10m --format cyclonedx --output "$E/sbom.cdx.json" "$IMAGE"
           trivy image --image-src docker --timeout 10m --scanners vuln --format json --output "$E/vulnerabilities.json" "$IMAGE"
           # Do not publish raw secret findings (may contain sensitive values).
@@ -107,7 +125,14 @@ jobs:
             echo "Secret scan failed or detected a finding; no raw output uploaded"
             exit 1
           fi
-          node infra/docker/scripts/registry-scan-gate.mjs "$E/vulnerabilities.json"
+          trivy --version > "$E/scanner-version-after.txt"
+          node infra/docker/scripts/registry-scan-gate.mjs "$E/vulnerabilities.json" "$EXPECTED_ID" "$IMAGE"
+      - name: Synthetic media compatibility (no network or app startup)
+        if: ${{ always() && !cancelled() && matrix.target == 'runtime' && steps.smoke.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --security-opt seccomp=infra/docker/seccomp/chromium.json --security-opt no-new-privileges --shm-size 256m --env STUDIO_BROWSER_PATH=/usr/local/bin/studio-chromium --entrypoint node studio-runtime:registry-ci infra/docker/scripts/smoke-render.ts
+          docker run --rm --network none --security-opt no-new-privileges --entrypoint /bin/sh studio-runtime:registry-ci -ec 'ffmpeg -v error -f lavfi -i color=c=black:s=128x96:r=10 -t 0.2 -c:v libx264 -pix_fmt yuv420p /tmp/studio-smoke.mp4; test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 /tmp/studio-smoke.mp4)" = h264'
       - name: Record candidate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
