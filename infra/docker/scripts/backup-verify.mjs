@@ -1,0 +1,105 @@
+// Verify a trusted inventory pin and a private encrypted snapshot before any restore.
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream, constants } from 'node:fs';
+import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { join, relative, isAbsolute, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pipeline } from 'node:stream/promises';
+import { childExit } from './backup-encrypted.mjs';
+import { validateManifest } from './backup-manifest.mjs';
+import { AssetTarValidator } from './backup-ustar.mjs';
+
+const names=['COMPLETE','assets.tar.age','database.dump.age','manifest.json.age'];
+const hex=/^[a-f0-9]{64}$/;
+const exact=(v,ks)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
+function inside(parent,child){const p=relative(parent,child);return p===''||(!isAbsolute(p)&&p!=='..'&&!p.startsWith('..'+sep));}
+async function regular(path,max){
+  const s=await lstat(path);
+  if(!s.isFile()||s.nlink!==1||s.size<=0||(max&&s.size>max))throw new Error('Invalid backup or identity file');
+  return s;
+}
+async function sha256(path){const h=createHash('sha256');for await(const c of createReadStream(path))h.update(c);return h.digest('hex');}
+function validateEnvelope(e,expected){
+  if(!exact(e,['bundle_version','manifest','capture'])||e.bundle_version!==1)throw new Error('Invalid backup envelope');
+  validateManifest(e.manifest);
+  const m=e.manifest.metadata,c=e.capture;
+  if(m.source_commit!==expected.sourceCommit||m.schema_version!==expected.schemaVersion)throw new Error('Unexpected backup revision or schema');
+  if(!exact(c,['runtime_image_id','postgres_image_id','postgres_version_num','migrations','source_project','source_commit_provenance'])
+    ||!/^sha256:[a-f0-9]{64}$/.test(c.runtime_image_id)||!/^sha256:[a-f0-9]{64}$/.test(c.postgres_image_id)
+    ||!Number.isInteger(c.postgres_version_num)||Math.floor(c.postgres_version_num/10000)!==18
+    ||!/^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/.test(c.source_project)
+    ||c.source_commit_provenance!=='operator_declared'
+    ||!Array.isArray(c.migrations)||!c.migrations.length||c.migrations.some((x,i)=>!exact(x,['version','checksum'])
+      ||x.version!==String(i+1).padStart(4,'0')||typeof x.checksum!=='string'||!hex.test(x.checksum))
+    ||c.migrations.at(-1).version!==m.schema_version)throw new Error('Invalid backup provenance');
+}
+async function consume(dir,identity,name,fn){
+  if(!['manifest.json','database.dump','assets.tar'].includes(name))throw new Error('Invalid encrypted payload name');
+  const child=spawn('age',['-d','-i',identity,join(dir,name+'.age')],{stdio:['ignore','pipe','ignore'],windowsHide:true});
+  const tasks=[childExit(child,'age decryption'),Promise.resolve().then(()=>fn(child.stdout))];
+  try {return (await Promise.all(tasks))[1];}
+  catch(e){child.stdout.destroy();child.kill();await Promise.allSettled(tasks);throw e;}
+}
+async function readEnvelope(dir,identity){
+  const data=await consume(dir,identity,'manifest.json',async stream=>{
+    const chunks=[];let bytes=0;
+    for await(const c of stream){bytes+=c.length;if(bytes>1024*1024)throw new Error('Manifest too large');chunks.push(c);}
+    return Buffer.concat(chunks);
+  });
+  return JSON.parse(data.toString('utf8'));
+}
+// Callback is invoked only after complete authenticated decryption and checks.
+// The callback may stream a second pass from the exclusively owned encrypted snapshot.
+export async function withVerifiedBundle(options,callback){
+  const {bundle,identity:identityInput,workspaceRoot,manifestSha256,sourceCommit,schemaVersion}=options;
+  if(typeof callback!=='function'||typeof manifestSha256!=='string'||!hex.test(manifestSha256)
+    ||typeof sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(sourceCommit)
+    ||typeof schemaVersion!=='string'||!/^\d{4}$/.test(schemaVersion))throw new Error('Trusted inventory digest and expected release required');
+  if(!(await lstat(bundle)).isDirectory())throw new Error('Backup directory required');
+  await regular(identityInput,64*1024);
+  const src=await realpath(bundle),root=await realpath(workspaceRoot),identity=await realpath(identityInput);
+  const repo=await realpath(fileURLToPath(new URL('../../../',import.meta.url)));
+  if(inside(repo,root)||inside(repo,identity)||inside(src,root)||inside(src,identity))throw new Error('Use external, separate private recovery paths');
+  const identityStat=await regular(identity,64*1024);
+  if(process.platform!=='win32'&&(identityStat.mode&0o077)!==0)throw new Error('Recovery identity permissions too broad');
+  // Native age identity only; do not permit plugin/SSH/interactive identity dispatch.
+  const key=await readFile(identity);
+  try{
+    const lines=key.toString('ascii').split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
+    if(lines.length!==1||!/^AGE-SECRET-KEY-1[023456789ACDEFGHJKLMNPQRSTUVWXYZ]{58}$/.test(lines[0]))
+      throw new Error('Native age recovery identity required');
+  }finally{key.fill(0);}
+  if(JSON.stringify((await readdir(src)).sort())!==JSON.stringify(names))throw new Error('Incomplete or unexpected backup files');
+  const dir=await mkdtemp(join(root,'studio-restore-verify-'));
+  try{
+    for(const n of names){
+      await regular(join(src,n),n==='COMPLETE'?64:n==='manifest.json.age'?2*1024*1024:undefined);
+      await copyFile(join(src,n),join(dir,n),constants.COPYFILE_EXCL);
+    }
+    if(await readFile(join(dir,'COMPLETE'),'utf8')!=='studio-backup-v1\n')throw new Error('Incomplete backup');
+    if(await sha256(join(dir,'manifest.json.age'))!==manifestSha256)throw new Error('Backup inventory digest mismatch');
+    const envelope=await readEnvelope(dir,identity);
+    validateEnvelope(envelope,{sourceCommit,schemaVersion});
+    for(const f of envelope.manifest.files){
+      await consume(dir,identity,f.name,async stream=>{
+        const hash=createHash('sha256');let bytes=0n;
+        const tar=f.name==='assets.tar'?new AssetTarValidator():null;
+        let magic=Buffer.alloc(0);
+        for await(const chunk of stream){
+          bytes+=BigInt(chunk.length);
+          if(bytes>BigInt(f.bytes))throw new Error('Backup payload length mismatch');
+          hash.update(chunk);tar?.update(chunk);
+          if(!tar&&magic.length<5)magic=Buffer.concat([magic,chunk.subarray(0,5-magic.length)]);
+        }
+        if(bytes.toString()!==f.bytes||hash.digest('hex')!==f.sha256)throw new Error('Backup payload integrity mismatch');
+        if(tar)tar.finish();else if(magic.toString('ascii')!=='PGDMP')throw new Error('Invalid PostgreSQL custom dump');
+      });
+    }
+    const decryptTo=(name,destination)=>{
+      if(name!=='database.dump'&&name!=='assets.tar')throw new Error('Unsupported restore payload');
+      return consume(dir,identity,name,stream=>pipeline(stream,destination));
+    };
+    return await callback({envelope,decryptTo});
+  }finally{await rm(dir,{recursive:true,force:true});}
+}

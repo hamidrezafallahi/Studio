@@ -92,3 +92,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2B.2 — 2026-12-11
 - B.1 manifest/encryption CI passed: [48803481768](https://github.com/hamidrezafallahi/Studio/actions/runs/48803481768), 94e648a. B.2 real disposable PG18/assets capture job added, CI pending. No owner environment commands; T04.2 remains in_progress.
+
+
+### T04.2C.1 — 2026-12-11
+- B.2 disposable PG18/assets capture CI passed [48803937708](https://github.com/hamidrezafallahi/Studio/actions/runs/48803937708) at f2f42c1. C.1 trusted inventory pin, authenticated bundle verification, strict USTAR validator and negative tests added. CI pending. No actual restore, worker or poller startup.

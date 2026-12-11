@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp,mkdir,readFile,writeFile,rm,unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable,Writable } from 'node:stream';
+import { writeEncryptedBackup } from './backup-encrypted.mjs';
+import { withVerifiedBundle } from './backup-verify.mjs';
+import { AssetTarValidator } from './backup-ustar.mjs';
+const sourceCommit='a'.repeat(40),schemaVersion='0001';
+const metadata={created_at:'2026-12-11T12:00:00.000Z',source_commit:sourceCommit,schema_version:schemaVersion,postgres_major:18,consistency:'quiesced'};
+const capture={runtime_image_id:'sha256:'+'b'.repeat(64),postgres_image_id:'sha256:'+'c'.repeat(64),postgres_version_num:180001,migrations:[{version:'0001',checksum:'d'.repeat(64)}],source_project:'studio-t04',source_commit_provenance:'operator_declared'};
+async function fixture(t){
+  const root=await mkdtemp(join(tmpdir(),'studio-verify-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const identity=join(root,'identity'),out=join(root,'out'),work=join(root,'work'),assets=join(root,'assets');
+  for(const p of [out,work,assets])await mkdir(p);
+  execFileSync('age-keygen',['-o',identity],{stdio:['ignore','ignore','pipe']});
+  const recipient=execFileSync('age-keygen',['-y',identity],{encoding:'utf8'}).trim();
+  await mkdir(join(assets,'folder'));await writeFile(join(assets,'folder','file'),'asset');
+  const archive=execFileSync('tar',['--format=ustar','-cf','-','-C',assets,'.']);
+  async function bundle(tar=archive,db=Buffer.from('PGDMP synthetic only'),prov=capture){
+    const files={'database.dump':db,'assets.tar':tar};
+    const path=await writeEncryptedBackup({root:out,recipient,metadata,capture:prov,source:async n=>({stream:Readable.from([files[n]]),done:Promise.resolve()}),verifyQuiescence:async()=>{}});
+    const manifestSha256=createHash('sha256').update(await readFile(join(path,'manifest.json.age'))).digest('hex');
+    return {bundle:path,identity,workspaceRoot:work,manifestSha256,sourceCommit,schemaVersion};
+  }
+  return {root,archive,bundle,identity};
+}
+function checksum(header){
+  header.fill(32,148,156);
+  const sum=header.reduce((a,b)=>a+b,0).toString(8).padStart(6,'0');
+  header.write(sum+'\0 ',148,'ascii');
+}
+function mutate(archive,mutator){
+  const copy=Buffer.from(archive);const h=copy.subarray(512,1024);mutator(h);checksum(h);return copy;
+}
+test('verified encrypted snapshot before callback and second pass',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const result=await withVerifiedBundle(o,async ({envelope,decryptTo})=>{
+    const chunks=[];await decryptTo('database.dump',new Writable({write(c,_e,cb){chunks.push(c);cb();}}));
+    assert.equal(Buffer.concat(chunks).toString(),'PGDMP synthetic only');
+    return envelope.capture.source_project;
+  });assert.equal(result,'studio-t04');
+});
+test('rejects wrong inventory, wrong release, missing marker and bad dump before callback',async t=>{
+  const f=await fixture(t);const o=await f.bundle();const never=()=>assert.fail('callback reached');
+  await assert.rejects(withVerifiedBundle({...o,manifestSha256:'0'.repeat(64)},never),/inventory/);
+  await assert.rejects(withVerifiedBundle({...o,schemaVersion:'0002'},never),/revision/);
+  await unlink(join(o.bundle,'COMPLETE'));await assert.rejects(withVerifiedBundle(o,never),/Incomplete/);
+  await assert.rejects(withVerifiedBundle(await f.bundle(f.archive,Buffer.from('bad')),never),/custom dump/);
+});
+test('rejects tampered encrypted payload and invalid provenance before callback',async t=>{
+  const f=await fixture(t);const o=await f.bundle();const never=()=>assert.fail('callback reached');
+  const p=join(o.bundle,'database.dump.age'),b=await readFile(p);b[b.length-1]^=1;await writeFile(p,b);
+  await assert.rejects(withVerifiedBundle(o,never));
+  await assert.rejects(withVerifiedBundle(await f.bundle(f.archive,Buffer.from('PGDMP'),{...capture,postgres_version_num:170000}),never),/provenance/);
+});
+test('USTAR validator rejects traversal, symlinks, special modes, truncation and trailing data',async t=>{
+  const f=await fixture(t);
+  const good=new AssetTarValidator();for(let i=0;i<f.archive.length;i+=137)good.update(f.archive.subarray(i,i+137));assert.equal(good.finish(),2);
+  const bad=[
+    mutate(f.archive,h=>{h.fill(0,0,100);h.write('../escape');}),
+    mutate(f.archive,h=>{h[156]=50;}),
+    mutate(f.archive,h=>{h.write('0004755\0',100);}),
+    f.archive.subarray(0,1536),
+    Buffer.concat([f.archive,Buffer.alloc(512,65)])
+  ];
+  for(const b of bad){const v=new AssetTarValidator();assert.throws(()=>{v.update(b);v.finish();});}
+  const o=await f.bundle(bad[0]);await assert.rejects(withVerifiedBundle(o,()=>assert.fail('callback reached')),/Unsafe USTAR path/);
+});

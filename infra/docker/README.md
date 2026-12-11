@@ -55,3 +55,7 @@ See [T04.2 plan and gates](../../docs/implementation/T04-BACKUP-RESTORE.md). `sc
 
 ### T04.2B.1 encrypted staging capture — experimental, not owner-run yet
 `node infra/docker/scripts/backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT SOURCE_COMMIT --maintenance-confirmed` requires an existing private backup directory outside repo/secrets, native age CLI and local Docker. Recipient is public; do not pass identity or Vault master key. The script does not stop or restart containers; clean exclusive maintenance is a prerequisite. It refuses running writers and other DB sessions. Output only contains encrypted payloads, encrypted manifest and completion marker. Do not run against existing owner data until disposable integration passes. Never use incomplete output or activate worker in a restore. See [T04.2 plan](../../docs/implementation/T04-BACKUP-RESTORE.md).
+
+
+### T04.2C.1 recovery input verification
+Record SHA-256 of `manifest.json.age` in a separately trusted access-controlled inventory at backup time (e.g. PowerShell Get-FileHash -Algorithm SHA256); do not trust a hash provided with a received bundle. Recovery requires that pin, the expected source commit/schema and offline native age identity in separate private custody. `backup-verify.mjs` verifies an encrypted snapshot and strict USTAR without writing plaintext; not a restore command yet. Never start worker/poller in recovery.

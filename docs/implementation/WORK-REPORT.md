@@ -497,3 +497,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial. Commit is revision containing this entry; PR #5 draft, same branch only. No master/production/T05 writes.
 - **مانع:** restore and DB-backed Vault/job safety not yet proven; operational retention/key custody pending.
 - **بعدی:** verify capture CI, then isolated restore implementation.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2C.1
+- **هدف:** verify encrypted recovery input before any DB or asset mutation.
+- **فایل‌ها:** `backup-verify.mjs`, `backup-ustar.mjs`, `backup-verify.test.mjs`, T04 CI and append-only docs.
+- **آزمون:** B.2 run 48803937708 success, verified both jobs at f2f42c1. C.1 synthetic age/USTAR tests pending. No local Docker.
+- **نتیجه:** partial; PR #5 draft; commit is revision containing this entry. No master/production/T05 writes.
+- **مانع:** actual restore, DB-backed Vault/job safety, trusted inventory/key custody/owner-side acceptance pending.
+- **بعدی:** verify C.1 CI then C.2 isolated restoration, no app execution.
