@@ -39,8 +39,8 @@ jobs:
           [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           echo "Candidate base: $BASE"
-          docker pull --platform linux/amd64 debian:trixie-slim
-          DEBIAN=$(docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim)
+          DEBIAN=debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+          docker pull --platform linux/amd64 "$DEBIAN"
           [[ "$DEBIAN" =~ ^(docker.io/library/)?debian@sha256:[a-f0-9]{64}$ ]]
           printf 'debian=%s\n' "$DEBIAN" >> "$GITHUB_OUTPUT"
           echo "Clean candidate base: $DEBIAN"
@@ -54,11 +54,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '26.4.0'
-      - run: docker compose version && node --test infra/docker/scripts/registry-lock.test.mjs infra/docker/scripts/registry-scan-gate.test.mjs
+      - run: docker compose version && node --test infra/docker/scripts/registry-lock.test.mjs infra/docker/scripts/registry-scan-gate.test.mjs infra/docker/scripts/registry-risk.test.mjs
   registry-images:
     needs: registry-base
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -136,6 +136,20 @@ jobs:
             done
           fi
           if grep -F 'not found' "$E/"*linkage.txt; then exit 1; fi
+      - name: Record actual native library file and dynamic symbol evidence
+        if: matrix.target == 'runtime'
+        run: |
+          set -euo pipefail
+          IMAGE=studio-runtime:registry-ci
+          E="$RUNNER_TEMP/registry-evidence"
+          D=$(mktemp -d)
+          CID=$(docker create "$IMAGE")
+          trap 'docker rm "$CID" >/dev/null; rm -rf "$D"' EXIT
+          docker run --rm --network none --entrypoint /bin/sh "$IMAGE" -ec 'dpkg -L libmbedcrypto16 libxml2 libavformat61; find /usr /app -type f \( -name "libmbedtls*" -o -name "libmbedx509*" \) -print' > "$E/binary-files.txt"
+          for lib in libmbedcrypto.so.16 libxml2.so.2 libavformat.so.61; do
+            docker cp -L "$CID:/usr/lib/x86_64-linux-gnu/$lib" "$D/$lib"
+            (cd "$D"; sha256sum "$lib"; readelf -d "$lib"; readelf --wide --dyn-syms "$lib") >> "$E/binary-symbols.txt"
+          done
       - name: Install checksum-pinned scanner
         run: |
           set -euo pipefail
@@ -144,7 +158,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/trivy-bin"
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
           echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
-      - name: SBOM and security gates
+      - name: Synthetic media compatibility (no network or app startup)
+        if: matrix.target == 'runtime'
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --security-opt seccomp=infra/docker/seccomp/chromium.json --security-opt no-new-privileges --shm-size 256m --env STUDIO_BROWSER_PATH=/usr/local/bin/studio-chromium --entrypoint node studio-runtime:registry-ci infra/docker/scripts/smoke-render.ts
+          docker run --rm --network none --security-opt no-new-privileges --entrypoint /bin/sh studio-runtime:registry-ci -ec 'ffmpeg -v error -f lavfi -i color=c=black:s=128x96:r=10 -t 0.2 -c:v libx264 -pix_fmt yuv420p /tmp/studio-smoke.mp4; test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 /tmp/studio-smoke.mp4)" = h264'
+      - name: SBOM, vulnerability evidence and mandatory secret gate
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -161,18 +181,45 @@ jobs:
             exit 1
           fi
           trivy --version > "$E/scanner-version-after.txt"
-          node infra/docker/scripts/registry-scan-gate.mjs "$E/vulnerabilities.json" "$EXPECTED_ID" "$IMAGE"
-      - name: Synthetic media compatibility (no network or app startup)
-        if: ${{ always() && !cancelled() && matrix.target == 'runtime' && steps.smoke.conclusion == 'success' }}
+      - name: Retain tested image as OCI archive (only after smoke and secret gate)
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          docker run --rm --network none --security-opt seccomp=infra/docker/seccomp/chromium.json --security-opt no-new-privileges --shm-size 256m --env STUDIO_BROWSER_PATH=/usr/local/bin/studio-chromium --entrypoint node studio-runtime:registry-ci infra/docker/scripts/smoke-render.ts
-          docker run --rm --network none --security-opt no-new-privileges --entrypoint /bin/sh studio-runtime:registry-ci -ec 'ffmpeg -v error -f lavfi -i color=c=black:s=128x96:r=10 -t 0.2 -c:v libx264 -pix_fmt yuv420p /tmp/studio-smoke.mp4; test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 /tmp/studio-smoke.mp4)" = h264'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          skopeo --version
+          E="$RUNNER_TEMP/registry-evidence"
+          IMAGE="studio-$TARGET:registry-ci"
+          skopeo copy --format oci "docker-daemon:$IMAGE" "oci-archive:$E/candidate.oci.tar:candidate"
+          skopeo inspect --raw "oci-archive:$E/candidate.oci.tar:candidate" > "$E/manifest.json"
+          # Read back the exact archive and confirm it preserves the tested config/layers.
+          skopeo copy "oci-archive:$E/candidate.oci.tar:candidate" "docker-daemon:studio-$TARGET:archive-check"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$(docker image inspect --format '{{.Id}}' "studio-$TARGET:archive-check")"
+          node infra/docker/scripts/registry-candidate.mjs "$E" "$TARGET" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          sha256sum "$E/candidate.json"
+      - name: Upload retained OCI archive separately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: registry-oci-${{ matrix.target }}
+          path: ${{ runner.temp }}/registry-evidence/candidate.oci.tar
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Enforce unchanged strict vulnerability gate
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          IMAGE="studio-$TARGET:registry-ci"
+          node infra/docker/scripts/registry-scan-gate.mjs "$RUNNER_TEMP/registry-evidence/vulnerabilities.json" "$(docker image inspect --format '{{.Id}}' "$IMAGE")" "$IMAGE"
       - name: Record candidate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: registry-evidence-${{ matrix.target }}
-          path: ${{ runner.temp }}/registry-evidence/
+          path: |
+            ${{ runner.temp }}/registry-evidence/
+            !${{ runner.temp }}/registry-evidence/candidate.oci.tar
           if-no-files-found: error
           retention-days: 14

@@ -10,14 +10,15 @@ function exact(value,keys){
   return value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
 }
 export function validateReleaseLock(v){
-  if(!exact(v,['format','release','source_commit','platform','namespace','images','validation'])||v.format!==1||
+  if(!exact(v,['format','release','source_commit','platform','namespace','images','validation'])||![1,2].includes(v.format)||
     typeof v.release!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(v.release)||
     typeof v.source_commit!=='string'||!sha.test(v.source_commit)||v.platform!=='linux/amd64'||
     typeof v.namespace!=='string'||!namespace.test(v.namespace)||!exact(v.images,['runtime','dashboard','postgres'])||
     !exact(v.validation,['ci_run_id','evidence_sha256'])||
     typeof v.validation.ci_run_id!=='string'||!/^[1-9][0-9]{0,19}$/.test(v.validation.ci_run_id)||
     typeof v.validation.evidence_sha256!=='string'||!hex.test(v.validation.evidence_sha256))throw new Error('Invalid release inventory contract');
-  const expected={runtime:'docker.io/'+v.namespace+'/studio-runtime',dashboard:'docker.io/'+v.namespace+'/studio-dashboard',postgres:'docker.io/library/postgres'};
+  const root='docker.io/'+v.namespace+'/studio';
+  const expected={runtime:v.format===2?root:root+'-runtime',dashboard:v.format===2?root:root+'-dashboard',postgres:'docker.io/library/postgres'};
   for(const [role,prefix] of Object.entries(expected)){
     const ref=v.images[role];
     if(typeof ref!=='string'||!ref.startsWith(prefix+'@sha256:')||!hex.test(ref.slice(prefix.length+8)))

@@ -38,3 +38,13 @@ test('registry Compose removes all builds, preserves existing service and isolat
   for(const key of ['networks','volumes','secrets'])assert.deepEqual(merged[key],base[key]);
   assert.throws(()=>config(['-f','infra/docker/compose.registry.yml'],{...env,STUDIO_RUNTIME_IMAGE:''}));
 });
+
+test('format 2 uses one private Docker Hub repository, distinct digests, no tags',()=>{
+  const v=sample();v.format=2;
+  v.images.runtime='docker.io/sample-owner/studio@sha256:'+a;
+  v.images.dashboard='docker.io/sample-owner/studio@sha256:'+b;
+  assert.equal(validateReleaseLock(v),v);
+  assert.throws(()=>validateReleaseLock({...v,images:{...v.images,dashboard:v.images.runtime}}));
+  assert.throws(()=>validateReleaseLock({...v,images:{...v.images,runtime:'docker.io/sample-owner/studio:runtime-0.1.0'}}));
+  assert.throws(()=>validateReleaseLock({...v,format:1}));
+});
