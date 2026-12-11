@@ -73,3 +73,11 @@ test('rejects non-private Linux backup root',async t=>{
   await assert.rejects(writeEncryptedBackup({...f.options,root:broad}),/Private directory/);
   assert.deepEqual(await readdir(broad),[]);
 });
+
+test('size ceiling and pre-cancelled backup leave no completed directory',async t=>{
+  const f=await fixture(t);
+  await assert.rejects(writeEncryptedBackup({...f.options,maxBytes:2n}),/size limit/);
+  const c=new AbortController();c.abort();
+  await assert.rejects(writeEncryptedBackup({...f.options,signal:c.signal}));
+  assert.deepEqual(await readdir(f.out),[]);
+});

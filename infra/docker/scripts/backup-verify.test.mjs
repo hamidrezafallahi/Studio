@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Readable,Writable } from 'node:stream';
 import { writeEncryptedBackup } from './backup-encrypted.mjs';
 import { withVerifiedBundle } from './backup-verify.mjs';
+import { inventoryCandidate,digest } from './backup-trust.mjs';
 import { AssetTarValidator } from './backup-ustar.mjs';
 const sourceCommit='a'.repeat(40),schemaVersion='0001';
 const metadata={created_at:'2026-12-11T12:00:00.000Z',source_commit:sourceCommit,schema_version:schemaVersion,postgres_major:18,consistency:'quiesced'};
@@ -24,7 +25,9 @@ async function fixture(t){
     const files={'database.dump':db,'assets.tar':tar};
     const path=await writeEncryptedBackup({root:out,recipient,metadata,capture:prov,source:async n=>({stream:Readable.from([files[n]]),done:Promise.resolve()}),verifyQuiescence:async()=>{}});
     const manifestSha256=createHash('sha256').update(await readFile(join(path,'manifest.json.age'))).digest('hex');
-    return {bundle:path,identity,workspaceRoot:work,manifestSha256,sourceCommit,schemaVersion};
+    const recipientPin=digest(recipient);
+    const {record:inventory,pin:inventoryPin}=await inventoryCandidate(path,{sourceCommit,schemaVersion,recipientPin,custodyId:'synthetic'});
+    return {bundle:path,identity,workspaceRoot:work,manifestSha256,sourceCommit,schemaVersion,recipientPin,inventory,inventoryPin};
   }
   return {root,archive,bundle,identity,recipient};
 }
@@ -47,7 +50,7 @@ test('verified encrypted snapshot before callback and second pass',async t=>{
 test('rejects wrong inventory, wrong release, missing marker and bad dump before callback',async t=>{
   const f=await fixture(t);const o=await f.bundle();const never=()=>assert.fail('callback reached');
   await assert.rejects(withVerifiedBundle({...o,manifestSha256:'0'.repeat(64)},never),/inventory/);
-  await assert.rejects(withVerifiedBundle({...o,schemaVersion:'0002'},never),/revision/);
+  await assert.rejects(withVerifiedBundle({...o,schemaVersion:'0002'},never),/inventory/);
   await unlink(join(o.bundle,'COMPLETE'));await assert.rejects(withVerifiedBundle(o,never),/Incomplete/);
   await assert.rejects(withVerifiedBundle(await f.bundle(f.archive,Buffer.from('bad')),never),/custom dump/);
 });
@@ -91,4 +94,20 @@ test('recovery identity stays in memory, no disk copy, and operator path is not 
     await decryptTo('database.dump',new Writable({write(c,_e,cb){chunks.push(c);cb();}}));
     assert.equal(Buffer.concat(chunks).toString(),'PGDMP synthetic only');
   });
+});
+
+test('unapproved recipient and inventory are rejected before restore',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const never=()=>assert.fail('callback reached');
+  await assert.rejects(withVerifiedBundle({...o,recipientPin:'f'.repeat(64)},never),/inventory/);
+  await assert.rejects(withVerifiedBundle({...o,inventoryPin:'f'.repeat(64)},never),/inventory/);
+  await assert.rejects(withVerifiedBundle({...o,inventory:{...o.inventory,state:'RESTORE_VERIFIED'}},never),/inventory/);
+});
+test('rejects symlinked identity and bundle payload',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const {symlink,rename}=await import('node:fs/promises');
+  const other=join(f.root,'other-identity');await symlink(o.identity,other);
+  await assert.rejects(withVerifiedBundle({...o,identity:other},()=>assert.fail()),/link/);
+  const p=join(o.bundle,'database.dump.age'),target=join(f.root,'moved');await rename(p,target);await symlink(target,p);
+  await assert.rejects(withVerifiedBundle(o,()=>assert.fail()));
 });

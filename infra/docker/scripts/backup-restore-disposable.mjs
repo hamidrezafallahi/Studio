@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { childExit } from './backup-encrypted.mjs';
 import { withVerifiedBundle } from './backup-verify.mjs';
+import { readInventory } from './backup-trust.mjs';
+import { abortDeadline } from './backup-limits.mjs';
 
 const exec=promisify(execFile);
 async function docker(args){
@@ -22,10 +24,10 @@ async function localDocker(){
 function query(pg,sql,db='studio'){
   return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql]);
 }
-async function restoreStream(decryptTo,name,args){
-  const child=spawn('docker',args,{stdio:['pipe','ignore','ignore'],windowsHide:true});
+async function restoreStream(decryptTo,name,args,signal){
+  const child=spawn('docker',args,{stdio:['pipe','ignore','ignore'],signal,killSignal:'SIGKILL',windowsHide:true});
   const tasks=[childExit(child,'recovery payload import'),Promise.resolve().then(()=>decryptTo(name,child.stdin))];
-  try{await Promise.all(tasks);}catch(e){child.stdin.destroy();child.kill();await Promise.allSettled(tasks);throw e;}
+  try{await Promise.all(tasks);}catch(e){child.stdin.destroy();child.kill('SIGKILL');await Promise.allSettled(tasks);throw e;}
 }
 async function waitReady(pg){
   for(let i=0;i<60;i++){
@@ -43,7 +45,9 @@ const importRole='studio_recovery_import';
 const safeMembershipSql="SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator'))";
 export async function restoreDisposable(options){
   await localDocker();
-  return withVerifiedBundle(options,async ({envelope,decryptTo})=>{
+  const signal=abortDeadline(options.signal);
+  signal.throwIfAborted();
+  return withVerifiedBundle({...options,signal},async ({envelope,decryptTo})=>{
     const project='studio-t04-restore-'+randomBytes(16).toString('hex');
     const pgName=project+'-postgres',pgVolume=project+'_pgdata',assetsVolume=project+'_assets';
     const tarName=project+'-assets-import';
@@ -92,7 +96,7 @@ export async function restoreDisposable(options){
       await query(pgId,'CREATE ROLE '+importRole+' LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION; GRANT studio_migrator TO '+importRole+'; GRANT CONNECT ON DATABASE studio TO '+importRole+';','postgres');
       importRoleCreated=true;
       await restoreStream(decryptTo,'database.dump',['exec','-i','--user','postgres',pgId,'pg_restore',
-        '--no-password','--exit-on-error','--single-transaction','--dbname=studio','--username='+importRole,'--role=studio_migrator']);
+        '--no-password','--exit-on-error','--single-transaction','--dbname=studio','--username='+importRole,'--role=studio_migrator'],signal);
       await query(pgId,'REVOKE CONNECT ON DATABASE studio FROM '+importRole+'; DROP ROLE '+importRole+';','postgres');
       importRoleCreated=false;
       const migrations=JSON.parse(await query(pgId,"SELECT coalesce(json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version),'[]'::json) FROM schema_migrations"));
@@ -108,10 +112,11 @@ export async function restoreDisposable(options){
       await restoreStream(decryptTo,'assets.tar',['run','--rm','-i','--pull=never','--name',tarName,'--label',label,
         '--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000',
         '--mount',mount,'--entrypoint','/bin/tar',image,'--extract','--file=-','--directory=/assets',
-        '--no-same-owner','--no-same-permissions','--no-overwrite-dir','--delay-directory-restore']);
+        '--no-same-owner','--no-same-permissions','--no-overwrite-dir','--delay-directory-restore'],signal);
       // No app/poller is ever created; roles remain NOLOGIN. Only PG runs in quarantine.
       const ids=(await docker(['ps','-aq','--no-trunc','--filter','label='+label])).split(/\s+/).filter(Boolean);
       if(ids.length!==1||ids[0]!==pgId)throw new Error('Unexpected recovery container');
+      signal.throwIfAborted();
       return {project,postgresContainer:pgId,pgVolume,assetsVolume,status:'quarantined'};
     }catch(e){
       if(tarAttempted){
@@ -132,11 +137,14 @@ export async function restoreDisposable(options){
   });
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
-  const [bundle,identity,workspaceRoot,manifestSha256,sourceCommit,schemaVersion,confirmation,...extra]=process.argv.slice(2);
+  const [bundle,identity,workspaceRoot,inventoryPath,inventoryPin,recipientPin,confirmation,...extra]=process.argv.slice(2);
   try{
-    if(extra.length||confirmation!=='--disposable-only'||!bundle||!identity||!workspaceRoot)
-      throw new Error('Usage: backup-restore-disposable.mjs BUNDLE IDENTITY WORKSPACE_ROOT MANIFEST_SHA256 SOURCE_COMMIT SCHEMA_VERSION --disposable-only');
-    const result=await restoreDisposable({bundle,identity,workspaceRoot,manifestSha256,sourceCommit,schemaVersion});
+    if(extra.length||confirmation!=='--disposable-only'||!bundle||!identity||!workspaceRoot||!inventoryPath)
+      throw new Error('Usage: backup-restore-disposable.mjs BUNDLE IDENTITY WORKSPACE_ROOT TRUSTED_INVENTORY INVENTORY_SHA256 APPROVED_RECIPIENT_SHA256 --disposable-only');
+    const inventory=await readInventory(inventoryPath);
+    const controller=new AbortController();
+    for(const event of ['SIGINT','SIGTERM'])process.once(event,()=>controller.abort());
+    const result=await restoreDisposable({bundle,identity,workspaceRoot,inventory,inventoryPin,recipientPin,manifestSha256:inventory.manifest_sha256,sourceCommit:inventory.source_commit,schemaVersion:inventory.schema_version,signal:controller.signal});
     console.log(JSON.stringify(result));
   }catch(e){console.error(e.message);process.exitCode=1;}
 }

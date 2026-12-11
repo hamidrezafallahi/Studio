@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, readdir, writeFile, readFile, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { inventoryCandidate,digest } from './backup-trust.mjs';
 import { backupStaging } from './backup-staging.mjs';
 import { verifyManifest } from './backup-manifest.mjs';
 import { restoreDisposable } from './backup-restore-disposable.mjs';
@@ -79,7 +80,9 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   }
   execFileSync('age-keygen',['-o',identity],{stdio:['ignore','ignore','pipe']});
   const recipient=execFileSync('age-keygen',['-y',identity],{encoding:'utf8'}).trim();
-  const options={project,root:out,recipient,sourceCommit:'a'.repeat(40)};
+  const recipientPin=digest(recipient);
+  const options={project,root:out,recipient,recipientPin,sourceCommit:'a'.repeat(40)};
+  await assert.rejects(backupStaging({...options,recipientPin:'0'.repeat(64)}),/approved fingerprint/);
   // Running project service must block even if it is not API/worker.
   const blocker=project+'-blocker';
   create(blocker,['--label','com.docker.compose.service=unexpected','--network','none','--entrypoint','/bin/sleep','postgres:18','120']);
@@ -138,8 +141,12 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   // Restore verified data into a completely different, network-none namespace.
   const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot,{mode:0o700});
   const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
+  const recoveryOptions=async bundle=>{
+    const {record:inventory,pin:inventoryPin}=await inventoryCandidate(bundle,{sourceCommit:options.sourceCommit,schemaVersion:'0007',recipientPin,custodyId:'synthetic'});
+    return {bundle,identity,workspaceRoot,inventory,inventoryPin,recipientPin,manifestSha256:inventory.manifest_sha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'};
+  };
   const restoreStarted=Date.now();
-  const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'});
+  const restored=await restoreDisposable(await recoveryOptions(dir));
   console.log('Synthetic restore ms: '+(Date.now()-restoreStarted));
   t.after(()=>{
     try{
@@ -167,8 +174,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   try{
     const incompatible=await backupStaging(options);
     const pin=createHash('sha256').update(await readFile(join(incompatible,'manifest.json.age'))).digest('hex');
-    await assert.rejects(restoreDisposable({bundle:incompatible,identity,workspaceRoot,manifestSha256:pin,
-      sourceCommit:options.sourceCommit,schemaVersion:'0007'}),e=>{
+    await assert.rejects(restoreDisposable(await recoveryOptions(incompatible)),e=>{
       const m=/Recovery failed; isolated namespace retained for inspection: (studio-t04-restore-[a-f0-9]{32})/.exec(e.message);
       if(!m)return false;
       rejected=m[1];return true;

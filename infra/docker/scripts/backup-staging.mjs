@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { childExit, writeEncryptedBackup } from './backup-encrypted.mjs';
 import { payloadVerifier } from './backup-payload.mjs';
 import { privateRoot } from './backup-private-root.mjs';
+import { approvedRecipient, inventoryCandidate } from './backup-trust.mjs';
+import { abortDeadline, MAX_PAYLOAD, requireCapacity } from './backup-limits.mjs';
 
 const exec = promisify(execFile);
 const allowed = /^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/;
@@ -17,9 +19,9 @@ async function docker(args) {
     return (await exec('docker', args, { maxBuffer: 1024 * 1024, timeout: 30000, windowsHide: true })).stdout.trim();
   } catch { throw new Error('Docker inspection or PostgreSQL query failed'); }
 }
-function streamDocker(args) {
-  const p = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  return { stream: p.stdout, done: childExit(p, 'backup capture'), cancel: () => p.kill() };
+function streamDocker(args,signal) {
+  const p = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], signal,killSignal:'SIGKILL', windowsHide: true });
+  return { stream: p.stdout, done: childExit(p, 'backup capture'), cancel: () => p.kill('SIGKILL') };
 }
 function inside(parent, child) {
   const p = relative(parent, child);
@@ -84,7 +86,10 @@ async function snapshot(project) {
     throw new Error('Unexpected migration history');
   return { ...s, postgres_version_num: version, migrations };
 }
-export async function backupStaging({ project, root, recipient, sourceCommit }) {
+export async function backupStaging({ project, root, recipient, recipientPin, sourceCommit, signal:inputSignal }) {
+  approvedRecipient(recipient,recipientPin);
+  const signal=abortDeadline(inputSignal);
+  signal.throwIfAborted();
   if (!allowed.test(project) || !sha.test(sourceCommit)) throw new Error('Explicit staging project and source commit required');
   const parent = await privateRoot(root);
   const repo = await realpath(fileURLToPath(new URL('../../../', import.meta.url)));
@@ -95,7 +100,11 @@ export async function backupStaging({ project, root, recipient, sourceCommit }) 
   }
   await localDocker();
   const initial = await snapshot(project);
+  const dbBytes=BigInt(await query(initial.pg,'SELECT pg_database_size(current_database())'));
+  if(dbBytes>MAX_PAYLOAD)throw new Error('Database exceeds reviewed staging capacity');
+  await requireCapacity(parent,dbBytes);
   const verifyQuiescence = async () => {
+    signal.throwIfAborted();
     if (JSON.stringify(await snapshot(project)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
   };
   const metadata = { created_at: new Date().toISOString(), source_commit: sourceCommit,
@@ -107,22 +116,26 @@ export async function backupStaging({ project, root, recipient, sourceCommit }) 
     await verifyQuiescence();
     const validator=payloadVerifier(name);
     if (name === 'database.dump') return {...streamDocker(['exec','--user','postgres',initial.pg,
-      'pg_dump','-w','-U','postgres','-d','studio','--format=custom']),validator};
+      'pg_dump','-w','-U','postgres','-d','studio','--format=custom'],signal),validator};
     if (name !== 'assets.tar') throw new Error('Unsupported payload');
     return {...streamDocker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
       '--security-opt','no-new-privileges','--user','1000:1000','--mount',
       'type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy',
       '--entrypoint','/bin/sh',initial.runtime_image_id,'-ec',
-      'cd /assets; bad=$(find . ! -type f ! -type d -print -quit); test -z "$bad"; bad=$(find . -type f -links +1 -print -quit); test -z "$bad"; exec tar --format=ustar -cf - .']),validator};
+      'cd /assets; bad=$(find . ! -type f ! -type d -print -quit); test -z "$bad"; bad=$(find . -type f -links +1 -print -quit); test -z "$bad"; exec tar --format=ustar -cf - .'],signal),validator};
   };
-  return writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence });
+  return writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence,signal });
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const [project, root, recipient, sourceCommit, confirmation, ...extra] = process.argv.slice(2);
+  const [project, root, recipient, recipientPin, custodyId, sourceCommit, confirmation, ...extra] = process.argv.slice(2);
   try {
-    if (extra.length || confirmation !== '--maintenance-confirmed' || !root || !recipient)
-      throw new Error('Usage: backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT SOURCE_COMMIT --maintenance-confirmed');
-    const dir = await backupStaging({ project, root, recipient, sourceCommit });
-    console.log('Encrypted backup completed: ' + dir);
+    if (extra.length || confirmation !== '--maintenance-confirmed' || !root || !recipient || !/^[A-Za-z0-9._-]{1,80}$/.test(custodyId??''))
+      throw new Error('Usage: backup-staging.mjs PROJECT BACKUP_ROOT AGE_RECIPIENT APPROVED_RECIPIENT_SHA256 CUSTODY_ID SOURCE_COMMIT --maintenance-confirmed');
+    const controller=new AbortController();
+    for(const event of ['SIGINT','SIGTERM'])process.once(event,()=>controller.abort());
+    const dir = await backupStaging({ project, root, recipient, recipientPin, sourceCommit,signal:controller.signal });
+    const current=await snapshot(project);
+    const candidate=await inventoryCandidate(dir,{sourceCommit,schemaVersion:current.migrations.at(-1).version,recipientPin,custodyId});
+    console.log(JSON.stringify({status:'BACKUP_COMPLETED',directory:dir,inventory_candidate:candidate.record,inventory_candidate_sha256:candidate.pin}));
   } catch (e) { console.error(e.message); process.exitCode = 1; }
 }
