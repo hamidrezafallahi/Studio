@@ -3,6 +3,7 @@ import { IsoDate, ProviderId, Sha256, Slug, UtcTimestamp, Uuid } from './primiti
 import { CapabilityStatus } from './states.ts';
 import { Capability, ConnectorResult, PublicationTarget } from './entities.ts';
 import { ErrorCode } from './errors.ts';
+import type { DiscoveredAccount } from './api.ts';
 
 /**
  * Port کانکتور (packages/contracts/README.md):
@@ -218,6 +219,8 @@ export interface ResolvedLocalMedia {
 
 export interface ConnectorPort {
   readonly manifest: ConnectorManifest;
+  /** Optional account discovery for adapters that expose selectable accounts. */
+  listAccounts?(ctx: ConnectorContext): Promise<readonly DiscoveredAccount[]>;
   discoverCapabilities(ctx: ConnectorContext): Promise<DiscoveredCapability[]>;
   validateConnection(ctx: ConnectorContext): Promise<ConnectionHealth>;
   prepareMedia(ctx: ConnectorContext, input: PrepareMediaInput): Promise<PreparedMedia>;

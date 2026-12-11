@@ -147,3 +147,7 @@ M6 پس از هویت/انتشار مرتبط
 - تلگرام pair زنده در محیط مالک گزارش شده؛ آزمون مخزن mock است
 - CMS staging + token در فرم: `blocked_external`
 - کنترل مکالمه‌ای تلگرام پس از انتشار پایدار اینستاگرام
+
+
+## 2026-12-11 — T03 owner architecture update
+Zernio remains an adapter, not the only publishing route. Continue M5.5 after the provider-neutral foundation described in [T03-PROVIDER-REFACTOR.md](T03-PROVIDER-REFACTOR.md). The first slice changes new dashboard connections to direct vault keys; legacy explicit env references remain supported. No live verification changed.

@@ -399,3 +399,11 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **آزمون:** `node --check infra/local/reset-owner.ts` و `tsc --noEmit -p tsconfig.json` موفق؛ `db:status` توقف پایگاه داده را نشان داد.
 - **نتیجه و مانع:** `db:start` با کد ۱ از `pg_ctl` متوقف شد؛ تغییر حساب در DB انجام نشد. هیچ رمز خام یا هش در مخزن و گزارش ثبت نشد.
 - **برش بعدی:** راه‌اندازی پایگاه دادهٔ محلی در محیط مالک، اجرای فرمان بازیابی و بررسی ورود.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T03.1 / T03.2 foundation / T03.3 alias
+- **هدف:** اصلاح اتصال کلید Zernio، شروع حذف وابستگی حساب به Zernio و پذیرش مدل رسمی openrouter/free.
+- **فایل‌ها:** dashboard connections/page.tsx، contracts/src/connector.ts، orchestration/src/connections.ts، ai/src/openrouter.ts و ai.test.ts، ai/README.md، ADR-036، PROGRESS، M5-PLAN، T03-PROVIDER-REFACTOR.
+- **آزمون:** اجرا نشد؛ تست واحد alias اضافه شد. Git clone از محیط محاسباتی به دلیل DNS ناموفق؛ GitHub connector برای خواندن و نوشتن کد استفاده شد.
+- **نتیجه:** partial / untested؛ بدون انتشار و هزینه. اتصال env قبلی همچنان سازگار است. UI انتخاب حساب و مسیر media/preview هنوز Zernio-specific است. تنظیمات AI در UI، مدل محلی، harness و paid کامل نشده‌اند.
+- **برش بعدی:** اجرای typecheck/contract check/تست‌های هدفمند، سپس migration + API/UI مدل و generic publishing lifecycle طبق [طرح T03](T03-PROVIDER-REFACTOR.md).
