@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { MCP_RESOURCE_PATH } from './mcp-profile.ts';
+import { readRestrictedApprovalKey, serverApprovalPath } from './deployment-key.ts';
 
 export interface ArticleAuthority {
   origin: string;
@@ -31,7 +32,8 @@ export function readArticleAuthority(connectionId: string, origin: string, clien
     if (!row || row.origin !== origin || row.client_id !== clientId || !exactHttpsOrigin(row.origin) ||
         row.resource !== resource || (resource !== undefined && resource !== origin + MCP_RESOURCE_PATH) ||
         !exactHttpsOrigin(row.public_origin) || !id(row.key_id) || row.key_id.length > 64 ||
-        typeof row.private_key_path !== 'string' || !isAbsolute(row.private_key_path)) return null;
+        typeof row.private_key_path !== 'string' || !isAbsolute(row.private_key_path) ||
+        (process.env['STUDIO_PROFILE'] === 'server' && row.private_key_path !== serverApprovalPath(connectionId))) return null;
     return { origin: row.origin, ...(resource ? { resource } : {}), public_origin: row.public_origin, client_id: clientId,
       key_id: row.key_id, private_key_path: row.private_key_path };
   } catch { return null; }
@@ -64,9 +66,14 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
         binding.public_url.slice(prefix.length).length > 200) return null;
   }
   try {
-    const pem = await readFile(authority.private_key_path);
-    if (pem.length > 16384) return null;
-    const key = createPrivateKey(pem);
+    const server = process.env['STUDIO_PROFILE'] === 'server';
+    if (server && !/^\/run\/secrets\/studio_approval_[0-9a-f-]{36}\.pem$/.test(authority.private_key_path)) return null;
+    const pem = server ? await readRestrictedApprovalKey(authority.private_key_path) : await readFile(authority.private_key_path);
+    let key: ReturnType<typeof createPrivateKey>;
+    try {
+      if (pem.length > 16384) return null;
+      key = createPrivateKey(pem);
+    } finally { pem.fill(0); }
     if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
         (key.asymmetricKeyDetails?.modulusLength ?? 0) > 4096) return null;
     const issued = Math.floor((typeof now === 'function' ? now() : now).getTime() / 1000);

@@ -5,6 +5,7 @@ import { StudioError } from '@studio/contracts';
 import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
 import type { CmsConnectorOptions } from './index.ts';
 import { pinnedHttps } from './v2-transport.ts';
+import { readMcpDestination } from './deployment-destination.ts';
 import { readArticleAuthority, articleOperationKey, articleReceiptHash, type ArticleAuthority } from './approval.ts';
 import type { ArticlePublishBinding } from '@studio/contracts';
 import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_TOOLS,
@@ -30,7 +31,7 @@ function result(status: ConnectorResult['status'], error_code: ErrorCode | null 
 const unknown = () => result('unknown', 'UNKNOWN_OUTCOME');
 const failed = (code: ErrorCode) => result('failed', code);
 
-interface Site { origin: string; clientId: string; authority: ArticleAuthority | null; resource?: string }
+interface Site { origin: string; clientId: string; authority: ArticleAuthority | null; resource?: string; transport?: import('./index.ts').CmsFetch }
 interface Probe { site: Site; label: string; draftConfigured: boolean; publishConfigured: boolean; scopes: string[] }
 const scopesFor = (site: Site): string[] => site.authority ? [...SCOPES, 'articles.publish'] : [...SCOPES];
 
@@ -52,7 +53,9 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions, profile
     : options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
   if (!allowed.includes(url.origin)) return failValidation();
   const resource = mcp ? url.origin + MCP_RESOURCE_PATH : undefined;
-  return { origin: url.origin, clientId: config['client_id'], ...(resource ? { resource } : {}),
+  const route = mcp && options.requireMcpDestination ? readMcpDestination(ctx.connection, url.origin, config['client_id']) : undefined;
+  if (route === null) return failValidation();
+  return { origin: url.origin, clientId: config['client_id'], ...(resource ? { resource } : {}), ...(route ? { transport: route } : {}),
     authority: readArticleAuthority(ctx.connection.id, url.origin, config['client_id'], resource) };
 }
 
@@ -179,7 +182,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
     write = false, tokenExchange = false): Promise<Row> {
     const signal = AbortSignal.timeout(10000);
     try {
-      const response = await transport(site.origin + path, { ...init, redirect: 'error',
+      const response = await (site.transport ?? transport)(site.origin + path, { ...init, redirect: 'error',
         signal: ctx.signal ? AbortSignal.any([ctx.signal, signal]) : signal });
       if (!response.ok) throw statusError(response, write, tokenExchange);
       // pinnedHttps caps bytes before creating Response; this also caps injected responses.
@@ -226,7 +229,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
     if (!site.resource) return undefined;
     const signal = ctx.signal ?? new AbortController().signal;
     const session = await options.mcpSessionFactory!({ resource: site.resource,
-      fetch: resourceOnlyMcpFetch(site.resource, access, transport, signal), signal });
+      fetch: resourceOnlyMcpFetch(site.resource, access, site.transport ?? transport, signal), signal });
     try {
       const names = await session.listTools();
       const expected = site.authority ? MCP_TOOLS : MCP_TOOLS.filter(n => n !== 'publish_article');

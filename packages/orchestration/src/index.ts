@@ -142,6 +142,7 @@ export function createStudioFromConfig(options: StudioOptions): Studio {
   connectors.register(createFakeConnector(options.fakeState ?? new FakeProviderState()));
   // CMS اختصاصی: adapter اجرایی است ولی بدون آزمون حساب verified نیست (mock در آزمون‌ها گواه زنده نیست).
   connectors.register(createCmsConnector({ fetch: options.cmsFetch,
+    requireMcpDestination: config.profile === 'server',
     mcpSessionFactory: options.cmsFetch ? options.cmsMcpSessionFactory : createSdkContentMcpSession }));
   connectors.register(
     createZernioConnector({

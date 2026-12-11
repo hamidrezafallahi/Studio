@@ -60,6 +60,8 @@ export interface CmsConnectorOptions {
   allowedV2Origins?: readonly string[];
   /** MCP has its own explicit operator allowlist. No REST fallback. */
   allowedMcpOrigins?: readonly string[];
+  /** Server composition requires exact operator-owned tenant/connection route. */
+  requireMcpDestination?: boolean;
   /** Internal SDK composition seam; provided by the runtime, or a test-only injected session. */
   mcpSessionFactory?: ContentMcpSessionFactory;
 }

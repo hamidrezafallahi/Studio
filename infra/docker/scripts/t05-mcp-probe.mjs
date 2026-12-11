@@ -1,6 +1,8 @@
 // Disposable read-only network smoke. Not an application connector transport.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { lookup } from 'node:dns/promises';
+import { fixedMcpHttps } from '../../../packages/connectors/cms/src/v2-transport.ts';
 import { createSdkContentMcpSession } from '../../../packages/connectors/cms/src/mcp-sdk.ts';
 import { isApprovedMcpMetadata, readMcpEnvelope, resourceOnlyMcpFetch } from '../../../packages/connectors/cms/src/mcp-profile.ts';
 
@@ -17,13 +19,19 @@ const allowed = new Map([
   [resource, 'POST'],
   ['http://api:4310/readyz', 'GET'],
 ]);
+// Synthetic operator fixture resolves the known alias once; actual route never resolves DNS.
+let fixed;
 const transport = async (url, init = {}) => {
   if (!allowed.has(url) || allowed.get(url) !== (init.method ?? 'GET')) throw Error('Probe destination denied');
   if (url === resource) {
     const rpc = JSON.parse(String(init.body));
     if (rpc.method === 'tools/call' && rpc.params?.name !== 'content_health') throw Error('Probe write denied');
   }
-  return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000), ...(init.signal ? [init.signal] : [])]) });
+  const request = { ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000), ...(init.signal ? [init.signal] : [])]) };
+  // Readiness and anonymous denial are separate fixture checks.
+  if (fixed && url !== origin + '/health' && url !== 'http://api:4310/readyz' &&
+      (url !== resource || new Headers(init.headers).has('authorization'))) return fixed(url, request);
+  return fetch(url, request);
 };
 // Only fixed OAuth error codes and numeric HTTP statuses may reach CI logs.
 const knownOAuthErrors = new Set(['invalid_request', 'invalid_client', 'invalid_grant',
@@ -44,6 +52,10 @@ let stage = 'readiness', session;
 try {
   assert.ok((await transport('http://api:4310/readyz')).ok);
   assert.ok((await transport(origin + '/health')).ok);
+  stage = 'fixed route setup';
+  const rows = await lookup(new URL(origin).hostname, { family: 4, all: true });
+  assert.equal(rows.length, 1);
+  fixed = fixedMcpHttps(origin, rows[0].address, '/run/secrets/luca_ca');
   stage = 'metadata';
   const metadata = await transport(origin + '/.well-known/oauth-protected-resource/mcp/service');
   const auth = await transport(origin + '/.well-known/oauth-authorization-server/api/service-identity/');
@@ -78,7 +90,7 @@ try {
   assert.ok(envelope && envelope.status === 200 && envelope.payload.ok === true &&
     envelope.payload.protocol === 'content-article-v2' && envelope.payload.publish_enabled === false);
   assert.deepEqual(envelope.payload.scopes, ['articles.read']);
-  console.log('T05 DOCKER READ-ONLY PASS: Studio readiness, Luca TLS, metadata, anonymous denial, scope denial, SDK discovery, ledger health; no writes');
+  console.log('T05 DOCKER READ-ONLY PASS: Studio readiness, Luca fixed-route TLS, metadata, anonymous denial, scope denial, SDK discovery, ledger health; no writes');
 } catch {
   console.error('T05 Docker probe failed at ' + stage);
   process.exitCode = 1;
