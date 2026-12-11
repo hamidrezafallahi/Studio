@@ -45,7 +45,6 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
         if(owner===project)docker(ci?['rm','-f',name]:['stop','--time','20',name]);
       }catch{}
     }
-    if(ci)for(const v of ownedVolumes){try{docker(['volume','rm',v]);}catch{}}
     if(ownerDrill)console.log('Synthetic source namespace retained (no volume deletion): '+project);
     await rm(root,{recursive:true,force:true});
   });
@@ -184,7 +183,6 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
       const owner=docker(['inspect','--format','{{index .Config.Labels "studio.recovery.id"}}',restored.postgresContainer],{encoding:'utf8'}).trim();
       if(owner===restored.project)docker(ci?['rm','-f',restored.postgresContainer]:['stop','--time','20',restored.postgresContainer]);
     }catch{}
-    if(ci)for(const v of [restored.pgVolume,restored.assetsVolume]){try{docker(['volume','rm',v]);}catch{}}
     if(ownerDrill)console.log('Synthetic recovery namespace retained (no volume deletion): '+restored.project);
   });
   assert.equal(restored.status,'quarantined');
@@ -224,11 +222,6 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal(docker(['inspect','--format','{{.State.Running}}',missingIds[0]],{encoding:'utf8'}).trim(),'false');
   if(ci){
     docker(['rm','-f',missingIds[0]]);
-    for(const suffix of ['_pgdata','_assets']){
-      const volume=missingProject+suffix;
-      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===missingProject)
-        docker(['volume','rm',volume]);
-    }
   }else console.log('Missing-asset synthetic recovery namespace retained: '+missingProject);
   // A dump containing a postgres-owned object cannot be restored by the
   // unprivileged import session. Failed target must be stopped/quarantined.
@@ -253,11 +246,6 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal((await readRecoveryJournal(workspaceRoot,rejected)).state,'QUARANTINED_STOPPED');
   if(ci){
     docker(['rm','-f',failedIds[0]]);
-    for(const suffix of ['_pgdata','_assets']){
-      const volume=rejected+suffix;
-      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===rejected)
-        docker(['volume','rm',volume]);
-    }
   }else console.log('Failed synthetic recovery namespace retained: '+rejected);
   // A non-superuser dump may still weaken RLS or ACL. Compare to trusted migration schema.
   query(pg,'ALTER TABLE secret_vault DISABLE ROW LEVEL SECURITY; GRANT DELETE ON secret_vault TO studio_app');
@@ -277,10 +265,5 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal(docker(['inspect','--format','{{.State.Running}}',unsafeIds[0]],{encoding:'utf8'}).trim(),'false');
   if(ci){
     docker(['rm','-f',unsafeIds[0]]);
-    for(const suffix of ['_pgdata','_assets']){
-      const volume=unsafeProject+suffix;
-      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===unsafeProject)
-        docker(['volume','rm',volume]);
-    }
   }else console.log('Unsafe synthetic recovery namespace retained: '+unsafeProject);
 });

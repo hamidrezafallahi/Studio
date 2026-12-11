@@ -136,3 +136,6 @@ Add direct semantic recovery negative (pinned encrypted synthetic bundle missing
 
 ### T04.2G-R1 — targeted remediation in progress
 Baseline 2355507; owner-reported re-review closes SR01/02/03/04/06/08/09/10 code scope, operational gates unchanged. Shared Docker runner passes global signal to all main commands and streams, waits for close after AbortError, separate bounded cleanup; uncertain daemon lifecycle outcomes fail closed, namespace label/name cross-check and re-enumeration, explicit journal write errors. Envelope/inventory/marker v2 only; v1 experimental bundles rejected, recapture rather than rewrite. Fault injection and CI pending; no deployment/merge.
+
+### T04.2G-R1 fault-injection slice
+Preserve primary capture error with uncertainty, durable stop intent, sticky uncertainty from crash/failed lifecycle RPC, explicit journal failure. Add subprocess abort/timeout/close tests, simulated daemon create/start timeout/nonzero, delayed resources, stop lost response, namespace mismatch, real filesystem journal fault, and legacy format rejection. Include only targeted backup CI; retain synthetic volumes too (ephemeral CI runner storage). CI pending.

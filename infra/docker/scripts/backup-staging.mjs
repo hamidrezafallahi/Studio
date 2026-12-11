@@ -105,7 +105,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   if(initial.migrations.at(-1).version!=='0007')throw new Error('Asset and security contract requires reviewed schema 0007');
   const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
   const label='studio.capture.id='+helper;
-  let fence;
+  let fence,captureError;
   try{
   fence=await startFence(initial.pg,initial.tables,signal,helper+'-fence',docker);
   const dbBytes=parseBytes(await query(initial.pg,'SELECT pg_database_size(current_database())'));
@@ -155,7 +155,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     }catch(e){scan.stream.destroy();scan.cancel();await scan.done.catch(()=>undefined);throw e;}
   };
   return await writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence:verifyFinal,signal });
-  }finally{
+  }catch(e){captureError=e;throw e;}finally{
     // Never use the cancelled main signal for cleanup. Uncertain daemon
     // mutation still requires operator inspection, even after a clean scan.
     const cleanup=createDockerRunner(abortDeadline(undefined,CLEANUP_TIMEOUT),{timeoutMs:30000,onUncertain:()=>{uncertain=true;}});
@@ -171,7 +171,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
       if(await cleanup(['ps','-q','--filter','label='+label])||await queryDocker(cleanup,initial.pg,"SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('"+helper+"-fence','"+helper+"-dump')")!=='0')
         throw new Error('Capture cleanup not verified');
     }catch{uncertain=true;}
-    if(uncertain)throw new Error('Capture daemon/cleanup outcome uncertain; maintain fence procedure and inspect namespace '+helper+' before accepting backup or resuming writers');
+    if(uncertain)throw new Error((captureError?captureError.message+'; ':'')+'Capture daemon/cleanup outcome uncertain; maintain fence procedure and inspect namespace '+helper+' before accepting backup or resuming writers');
 
   }
 }

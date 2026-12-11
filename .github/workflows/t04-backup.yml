@@ -33,7 +33,7 @@ jobs:
           node-version: '26.4.0'
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age=1.2.1-1build1
       - run: node --version && age --version && cat /etc/os-release
-      - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs infra/docker/scripts/backup-verify.test.mjs infra/docker/scripts/backup-remediation.test.mjs
+      - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs infra/docker/scripts/backup-verify.test.mjs infra/docker/scripts/backup-remediation.test.mjs infra/docker/scripts/backup-r1.test.mjs
   capture:
     runs-on: ubuntu-26.04
     timeout-minutes: 12

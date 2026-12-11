@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { privateRoot } from './backup-private-root.mjs';
 import { readStable } from './backup-stable-file.mjs';
 export const recoveryName=/^studio-t04-restore-[a-f0-9]{32}$/;
-const states=new Set(['RECOVERY_IN_PROGRESS','RESTORE_VERIFIED','QUARANTINED_FAILED','QUARANTINE_STOP_FAILED','QUARANTINED_STOPPED','QUARANTINE_UNCERTAIN']);
+const states=new Set(['RECOVERY_IN_PROGRESS','RESTORE_VERIFIED','QUARANTINED_FAILED','QUARANTINE_STOP_FAILED','QUARANTINED_STOPPED','QUARANTINE_UNCERTAIN','QUARANTINE_STOP_IN_PROGRESS']);
 async function flushDir(root){
   const h=await open(root,'r');try{await h.sync();}finally{await h.close();}
 }
@@ -45,12 +45,21 @@ export async function readRecoveryJournal(root,project){
     throw new Error('Invalid recovery journal');
   return rec;
 }
-export async function recordStopped(root,record,stopped){
+export async function beginStop(root,record){
+  root=await privateRoot(root);
+  const current=await readRecoveryJournal(root,record.project);
+  if(JSON.stringify(current)!==JSON.stringify(record))throw new Error('Recovery journal changed; exclusive incident handling required');
+  const pending={...current,state:'QUARANTINE_STOP_IN_PROGRESS',updated_at:new Date().toISOString()};
+  await writeState(root,join(root,record.project+'.json'),pending);
+  return pending;
+}
+export async function recordStopped(root,record,stopped,{priorState}={}){
   root=await privateRoot(root);
   const path=join(root,record.project+'.json');
   const current=await readRecoveryJournal(root,record.project);
   if(JSON.stringify(current)!==JSON.stringify(record))throw new Error('Recovery journal changed; exclusive incident handling required');
-  const uncertain=['RECOVERY_IN_PROGRESS','QUARANTINE_UNCERTAIN','QUARANTINE_STOP_FAILED'].includes(current.state);
+  const known=['RESTORE_VERIFIED','QUARANTINED_FAILED','QUARANTINED_STOPPED'];
+  const uncertain=!known.includes(current.state==='QUARANTINE_STOP_IN_PROGRESS'?priorState:current.state);
   const state=!stopped?'QUARANTINE_STOP_FAILED':uncertain?'QUARANTINE_UNCERTAIN':'QUARANTINED_STOPPED';
   await writeState(root,path,{...current,state,updated_at:new Date().toISOString()});
   return state;

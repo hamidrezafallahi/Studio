@@ -9,7 +9,7 @@ import { withVerifiedBundle } from './backup-verify.mjs';
 import { readInventory } from './backup-trust.mjs';
 import { abortDeadline, checkFreeBytes, parseBytes, recoveryRequired } from './backup-limits.mjs';
 import { assertReviewedSchema } from './backup-schema-security.mjs';
-import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped,inspectRecoveryNamespace,failRecovery } from './backup-recovery-journal.mjs';
+import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped,inspectRecoveryNamespace,failRecovery,beginStop } from './backup-recovery-journal.mjs';
 import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
 
 function queryDocker(docker,pg,sql,db='studio'){
@@ -92,6 +92,7 @@ export async function restoreDisposable(options){
       if(!/^[a-f0-9]{64}$/.test(pgId))throw new Error('Unexpected recovery container identity');
       await docker(['start',pgId]);
       await waitReady(docker,query,pgId,signal);
+      if(uncertain)throw new Error('Recovery daemon outcome uncertain during readiness');
       // PostgreSQL has initialized; do not retain a host-side password copy.
       await rm(credentials,{recursive:true,force:true});
       if(await docker(['inspect','--format','{{.HostConfig.NetworkMode}}',pgId])!=='none'
@@ -146,6 +147,7 @@ export async function restoreDisposable(options){
       const ids=await inspectRecoveryNamespace(docker,project);
       if(ids.length!==1||ids[0].id!==pgId||!ids[0].running||ids[0].status!=='running')throw new Error('Unexpected recovery container');
       signal.throwIfAborted();
+      if(uncertain)throw new Error('Recovery daemon outcome uncertain; verification refused');
       await journal.set('RESTORE_VERIFIED');
       signal.throwIfAborted();
       return {project,postgresContainer:pgId,pgVolume,assetsVolume,status:'quarantined',verification:'RESTORE_VERIFIED',verification_scope:'schema_acl_roles_and_referenced_asset_integrity',operational_acceptance:false,vault_key_check:'NOT_PERFORMED',publication_reconciliation:'NOT_PERFORMED',assetIntegrity,journal:journal.path};
@@ -171,14 +173,15 @@ export async function stopInterruptedRecovery(workspaceRoot,project){
   const docker=createDockerRunner(abortDeadline(undefined,CLEANUP_TIMEOUT),{timeoutMs:30000});
   await assertLocalDocker(docker);
   const journal=await readRecoveryJournal(workspaceRoot,project);
+  const pending=await beginStop(workspaceRoot,journal);
   let stopped;
   try{stopped=await stopRecoveryNamespace(docker,project);}
   catch(e){
-    try{await recordStopped(workspaceRoot,journal,false);}
+    try{await recordStopped(workspaceRoot,pending,false);}
     catch{throw new Error(e.message+'; JOURNAL_WRITE_FAILED — durable state not confirmed');}
     throw e;
   }
-  const state=await recordStopped(workspaceRoot,journal,true);
+  const state=await recordStopped(workspaceRoot,pending,true,{priorState:journal.state});
   if(state!=='QUARANTINED_STOPPED')throw new Error('Recovery namespace '+project+' remains QUARANTINE_UNCERTAIN; visible containers checked/stopped, pending daemon requests not disproven; manual incident handling required');
   return {project,prior_state:journal.state,stopped_containers:stopped,status:state,volumes_retained:true};
 }
