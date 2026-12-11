@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { isZernioConnector } from '@studio/connector-zernio';
 import { buildProviderCatalog, guardConnector } from '@studio/connectors';
 import {
   StudioError,
@@ -274,9 +273,9 @@ export function createConnectionService(deps: StudioDeps) {
         throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
       }
       const port = deps.connectors.get(row.provider);
-      if (!isZernioConnector(port)) {
+      if (typeof port.listAccounts !== 'function') {
         throw new StudioError('UNSUPPORTED_CAPABILITY', {
-          message_fa: 'کشف حساب فقط برای اتصال زرنیو است.',
+          message_fa: 'این ارائه‌دهنده قابلیت کشف حساب ندارد.',
         });
       }
       const listed = await port.listAccounts(connectorContext(row, call.trace_id));
@@ -302,22 +301,22 @@ export function createConnectionService(deps: StudioDeps) {
         throw new StudioError('CONFLICT', { message_fa: 'این اتصال قطع شده است؛ اتصال تازه بسازید.' });
       }
       const port = deps.connectors.get(row.provider);
-      if (!isZernioConnector(port)) {
+      if (typeof port.listAccounts !== 'function') {
         throw new StudioError('UNSUPPORTED_CAPABILITY', {
-          message_fa: 'نگاشت حساب فقط برای اتصال زرنیو است.',
+          message_fa: 'این ارائه‌دهنده قابلیت نگاشت حساب ندارد.',
         });
       }
       const listed = await port.listAccounts(connectorContext(row, call.trace_id));
       const account = listed.find((item) => item.id === accountId);
       if (!account) {
-        throw new StudioError('NOT_FOUND', { message_fa: 'این حساب روی کلید فعلی زرنیو نیست.' });
+        throw new StudioError('NOT_FOUND', { message_fa: 'این حساب در اتصال فعلی یافت نشد.' });
       }
       const taken = await deps.db.tenant({ workspaceId: call.workspace_id }, (tx) =>
         connectionRepo.findActiveAccountMapping(tx, call.workspace_id, row.provider, account.id),
       );
       if (taken && taken.id !== row.id) {
         throw new StudioError('CONFLICT', {
-          message_fa: 'این حساب زرنیو به برند دیگری در همین فضای کاری نگاشته شده است.',
+          message_fa: 'این حساب ارائه‌دهنده به برند دیگری در همین فضای کاری نگاشته شده است.',
         });
       }
       const config = {
@@ -343,7 +342,7 @@ export function createConnectionService(deps: StudioDeps) {
       } catch (error) {
         if (isUniqueViolation(error, 'connections_workspace_account_key')) {
           throw new StudioError('CONFLICT', {
-            message_fa: 'این حساب زرنیو به برند دیگری در همین فضای کاری نگاشته شده است.',
+            message_fa: 'این حساب ارائه‌دهنده به برند دیگری در همین فضای کاری نگاشته شده است.',
           });
         }
         throw error;

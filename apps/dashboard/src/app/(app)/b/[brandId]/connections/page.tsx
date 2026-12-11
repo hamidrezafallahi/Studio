@@ -364,14 +364,13 @@ export default function ConnectionsPage() {
     draft_path: '',
     publish_path: '',
     status_path: '',
-    credential_source: 'env',
   };
   const [form, setForm] = useState(emptyForm);
   const addingCms = adding?.manifest.provider_id === 'cms';
   const addingZernio = adding?.manifest.provider_id === 'zernio';
 
   const create = useMutation(async () => {
-    if (!adding) return;
+    if (!adding || ((addingCms || addingZernio) && !form.secret.trim())) return;
     const config: Record<string, string> = {};
     if (addingCms) {
       config.base_url = form.base_url.trim();
@@ -386,8 +385,7 @@ export default function ConnectionsPage() {
         if (trimmed) config[key] = trimmed;
       }
     } else if (addingZernio) {
-      config.credential_source = form.credential_source;
-      if (form.credential_source === 'env') config.env_key = 'ZERNIO_API_KEY';
+      config.credential_source = 'vault';
     }
     else if (adding.manifest.is_sample) {
       config.scenario = form.scenario;
@@ -399,7 +397,7 @@ export default function ConnectionsPage() {
         provider: adding.manifest.provider_id,
         ...(form.label.trim() ? { label: form.label.trim() } : {}),
         ...(Object.keys(config).length > 0 ? { config } : {}),
-        ...(form.secret && !(addingZernio && form.credential_source === 'env') ? { secret: form.secret } : {}),
+        ...(form.secret.trim() ? { secret: form.secret.trim() } : {}),
       },
     });
     // راز پس از ارسال از حافظهٔ صفحه پاک می‌شود و دیگر قابل دیدن نیست.
@@ -408,6 +406,13 @@ export default function ConnectionsPage() {
     connections.reload();
   });
 
+  const closeDialog = (): void => {
+    if (create.pending) return;
+    setForm(emptyForm);
+    create.reset();
+    setAdding(null);
+  };
+  const requiresKey = addingCms || addingZernio;
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     void create.run();
@@ -476,11 +481,11 @@ export default function ConnectionsPage() {
       <Dialog
         open={adding !== null}
         title={`افزودن ${adding?.manifest.title_fa ?? 'اتصال'}`}
-        onClose={() => setAdding(null)}
+        onClose={closeDialog}
         footer={
           <>
-            <Button onClick={() => setAdding(null)}>انصراف</Button>
-            <Button variant="primary" pending={create.pending} onClick={() => void create.run()}>
+            <Button disabled={create.pending} onClick={closeDialog}>انصراف</Button>
+            <Button variant="primary" pending={create.pending} disabled={requiresKey && !form.secret.trim()} onClick={() => void create.run()}>
               افزودن و آزمون
             </Button>
           </>
@@ -580,43 +585,25 @@ export default function ConnectionsPage() {
             </>
           ) : null}
           {addingZernio ? (
-            <Field
-              label="منبع کلید API"
-              hint="کلید محیطی فقط برای همین اتصال پس از انتخاب صریح خوانده می‌شود و به معنی مجوز همهٔ برندها نیست. مقدار کلید هرگز در صفحه نمایش داده نمی‌شود."
-            >
-              {(props) => (
-                <select
-                  {...props}
-                  className="select"
-                  value={form.credential_source}
-                  onChange={(event) =>
-                    setForm((previous) => ({ ...previous, credential_source: event.target.value }))
-                  }
-                >
-                  <option value="env">کلید STUDIO_HOME با نام ZERNIO_API_KEY</option>
-                  <option value="vault">ورود کلید در همین فرم (انبار امن)</option>
-                </select>
-              )}
-            </Field>
-          ) : null}
-          {addingZernio && form.credential_source === 'env' ? (
             <Banner tone="info">
-              پس از افزودن، از کارت همین اتصال حساب اینستاگرام را صریحاً انتخاب کنید. اولین حساب خودکار انتخاب نمی‌شود و
-              انتشار هنوز فعال نیست.
+              کلید API زرنیو را مستقیماً وارد کنید. پس از افزودن، حساب مورد نظر را از کارت همین اتصال انتخاب کنید.
+              هیچ حسابی خودکار انتخاب و هیچ محتوایی منتشر نمی‌شود.
             </Banner>
           ) : null}
-          {!(addingZernio && form.credential_source === 'env') ? (
-          <Field
-            label={addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
-            optional={!addingCms && !(addingZernio && form.credential_source === 'vault')}
-            hint="فقط از همین فرم گرفته می‌شود، بلافاصله رمزگذاری می‌شود و پس از ذخیره دیگر نمایش داده نمی‌شود. راز را در گفتگو یا فایل‌های پروژه ننویسید."
-          >
-            {(props) => (
-              <input {...props} className="input input--ltr" type="password" autoComplete="off" value={form.secret}
-                onChange={(event) => setForm((previous) => ({ ...previous, secret: event.target.value }))} />
-            )}
-          </Field>
-          ) : null}
+          {adding?.manifest.is_sample ? null : (
+            <Field
+              label={addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
+              required={requiresKey}
+              optional={!requiresKey}
+              hint="کلید در انبار امن سرور رمزگذاری می‌شود و پس از ذخیره نمایش داده نمی‌شود؛ نیازی به فایل یا مسیر env نیست."
+            >
+              {(props) => (
+                <input {...props} className="input input--ltr" type="password" autoComplete="off"
+                  required={requiresKey} maxLength={4000} value={form.secret}
+                  onChange={(event) => setForm((previous) => ({ ...previous, secret: event.target.value }))} />
+              )}
+            </Field>
+          )}
           <ErrorNote error={create.error} />
         </form>
       </Dialog>

@@ -119,7 +119,13 @@ describe('provider ‏OpenRouter (fetch ساختگی)', () => {
   const key = 'sk-or-v1-fake-key-for-tests-0000000000';
   const ok = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 
-  it('فقط مدل‌های «:free» پذیرفته می‌شوند', () => {
+  it('مسیریاب رایگان رسمی openrouter/free پذیرفته می‌شود و پولی فعال نمی‌شود', () => {
+    const provider = createOpenRouterProvider({ apiKey: key, models: ['openrouter/free'] });
+    assert.equal(provider.mode, 'free_api');
+    assert.equal(provider.cost_model, 'free_quota');
+  });
+
+  it('فقط مدل‌های «:free» یا openrouter/free پذیرفته می‌شوند', () => {
     assert.throws(() => createOpenRouterProvider({ apiKey: key, models: ['anthropic/claude-sonnet-5-5'] }), /:free/);
     assert.throws(() => createOpenRouterProvider({ apiKey: key, models: [] }));
     assert.throws(() => createOpenRouterProvider({ apiKey: ' ', models: ['a/b:free'] }));

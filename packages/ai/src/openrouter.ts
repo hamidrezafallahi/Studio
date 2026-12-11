@@ -6,7 +6,7 @@ import type { Completion, ModelProvider, Prompt } from './index.ts';
  * مستندات: https://openrouter.ai/docs/api-reference/chat-completion (بررسی 2026-11-15).
  *
  * سه لایهٔ صفر هزینه:
- *  ۱) هر شناسهٔ مدل باید به «:free» ختم شود؛ در غیر این صورت provider ساخته نمی‌شود.
+ *  ۱) هر شناسهٔ مدل باید به «:free» ختم شود یا openrouter/free باشد؛ در غیر این صورت provider ساخته نمی‌شود.
  *  ۲) ModelSession هر پاسخی را که هزینهٔ بیش از صفر گزارش کند متوقف می‌کند (بدون fallback).
  *  ۳) سقف خرج خود کلید در OpenRouter صفر است (بیرون از کد؛ مالک تنظیم می‌کند).
  *
@@ -18,7 +18,7 @@ export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 
 export interface OpenRouterOptions {
   apiKey: string;
-  /** مدل‌ها به ترتیب ترجیح؛ همه باید «:free» باشند. */
+  /** مدل‌ها به ترتیب ترجیح؛ شناسهٔ «:free» یا مسیریاب رسمی openrouter/free. */
   models: readonly string[];
   /** مهلت هر درخواست (میلی‌ثانیه). */
   timeoutMs?: number;
@@ -42,9 +42,9 @@ const TRY_NEXT_STATUS = new Set([404, 408, 409, 429, 500, 502, 503, 504, 529]);
 export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvider {
   const models = [...options.models];
   if (models.length === 0) throw new Error('OpenRouter: دست‌کم یک مدل لازم است.');
-  const notFree = models.filter((model) => !model.endsWith(':free'));
+  const notFree = models.filter((model) => model !== 'openrouter/free' && !model.endsWith(':free'));
   if (notFree.length > 0) {
-    throw new Error(`OpenRouter: فقط مدل‌های رایگان («:free») مجازند؛ رد شد: ${notFree.join(', ')}`);
+    throw new Error(`OpenRouter: فقط مدل‌های رایگان («:free» یا openrouter/free) مجازند؛ رد شد: ${notFree.join(', ')}`);
   }
   if (!options.apiKey.trim()) throw new Error('OpenRouter: کلید API تنظیم نشده است.');
   const doFetch = options.fetch ?? fetch;

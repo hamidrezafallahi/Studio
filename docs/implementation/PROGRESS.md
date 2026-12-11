@@ -41,3 +41,7 @@
 - فرمان تعاملی `infra/local/reset-owner.ts` برای تغییر ایمیل و رمز مالک موجود اضافه شد؛ نشست‌های قبلی باطل و داده‌های کاری حفظ می‌شوند.
 - بررسی نوع و نحو موفق بود. اجرای واقعی مسدود ماند: PostgreSQL محلی در `D:\ContentStudio` خاموش است و `pg_ctl` نتوانست آن را از این محیط راه‌اندازی کند.
 - تصمیم باز: علت شکست راه‌اندازی PostgreSQL در این محیط بررسی شود؛ تغییر معماری لازم نیست.
+
+
+## T03 provider refactor (2026-12-11)
+- **in_progress** — [T03-PROVIDER-REFACTOR.md](T03-PROVIDER-REFACTOR.md). First slice: Zernio direct vault input, optional generic account discovery port, OpenRouter free-router alias. Tests not run in GitHub connector session; pending local validation. M3 historical results unchanged; M3 model settings/paid/local/harness extension and M5 provider-neutral execution remain open. No live publish/spend.
