@@ -393,7 +393,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     for (const failure of ['destination','revision','membership','policy-revision'] as const) {
       const intent = await createIntent();
       await approve(intent);
-      const before = draftRequests;
+      const before: number = draftRequests;
       let mutated = false;
       afterDraft = async () => {
         if (failure === 'destination') {
