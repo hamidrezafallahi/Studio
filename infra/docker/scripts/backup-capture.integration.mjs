@@ -29,7 +29,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const pgVolume=project+'_pgdata';
   const pg=project+'-postgres';
   const root=await mkdtemp(join(tmpdir(),'studio-capture-ci-'));
-  const out=join(root,'backup'); await mkdir(out);
+  const out=join(root,'backup'); await mkdir(out,{mode:0o700});
   const identity=join(root,'identity');
   const owned=[];
   const ownedVolumes=[];
@@ -107,6 +107,11 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   await assert.rejects(backupStaging(options));
   assert.deepEqual(await readdir(out),[]);
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','rm /var/lib/studio/assets/link']);
+  // A structurally unsafe archive must never receive COMPLETE, even if tar succeeds.
+  docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','touch "/var/lib/studio/assets/unsafe name"']);
+  await assert.rejects(backupStaging(options),/Unsafe USTAR path/);
+  assert.deepEqual(await readdir(out),[]);
+  docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','rm "/var/lib/studio/assets/unsafe name"']);
   const captureStarted=Date.now();
   const dir=await backupStaging(options);
   console.log('Synthetic capture ms: '+(Date.now()-captureStarted));
@@ -126,7 +131,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal(text,'synthetic asset marker');
   assert.deepEqual((await readdir(dir)).sort(),['COMPLETE','assets.tar.age','database.dump.age','manifest.json.age']);
   // Restore verified data into a completely different, network-none namespace.
-  const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot);
+  const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot,{mode:0o700});
   const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
   const restoreStarted=Date.now();
   const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'});
@@ -140,6 +145,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     if(ownerDrill)console.log('Synthetic recovery namespace retained (no volume deletion): '+restored.project);
   });
   assert.equal(restored.status,'quarantined');
+  assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname='studio_recovery_import'",'postgres'),'0');
   assert.notEqual(restored.assetsVolume,volume);
   await verifyStudio({docker,query,source:pg,restored,fixture});
   assert.equal(query(restored.postgresContainer,"SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin"),'2');

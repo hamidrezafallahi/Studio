@@ -18,7 +18,7 @@ async function fixture(t) {
   const identity = join(root,'identity');
   execFileSync('age-keygen',['-o',identity],{stdio:['ignore','ignore','pipe']});
   const recipient = execFileSync('age-keygen',['-y',identity],{encoding:'utf8'}).trim();
-  const out = join(root,'out'); await mkdir(out);
+  const out = join(root,'out'); await mkdir(out,{mode:0o700});
   const source = async name => ({stream:Readable.from([Buffer.from(values[name])]),done:Promise.resolve()});
   return { root, identity, out, options:{root:out,recipient,metadata,capture:{synthetic:true},source,verifyQuiescence:async()=>{}} };
 }
@@ -63,4 +63,13 @@ test('rejects invalid recipient and preserves prior backup',async t=>{
   const second=await writeEncryptedBackup(f.options);
   assert.notEqual(first,second);
   assert.equal((await readdir(f.out)).length,2);
+});
+
+test('rejects non-private Linux backup root',async t=>{
+  if(process.platform==='win32'){t.skip('Windows ACL verification is an operator gate');return;}
+  const f=await fixture(t);
+  const broad=join(f.root,'broad');
+  await mkdir(broad,{mode:0o755});
+  await assert.rejects(writeEncryptedBackup({...f.options,root:broad}),/Private directory/);
+  assert.deepEqual(await readdir(broad),[]);
 });

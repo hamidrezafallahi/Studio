@@ -65,3 +65,6 @@ Record SHA-256 of `manifest.json.age` in a separately trusted access-controlled 
 
 ### T04.2E owner disposable drill
 See [DR runbook](../../docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md) and [CI evidence](../../docs/implementation/evidence/T04/backup-restore-ci.md). Explicit local drill uses synthetic data in new source and recovery namespaces; it requires existing local postgres:18, age, Node 26 and local Docker. It does not pull or remove volumes in owner mode, and stops only its own containers. Do not run until final CI and owner preflight. Existing studio-t04 remains untouched. No app resume or cutover.
+
+### T04.2F review
+Linux backup/recovery workspace requires operator ownership and no group/other permissions. Capture validates strict USTAR/PGDMP before COMPLETE. Recovery validates both passes and uses an isolated non-superuser temporary import role (removed before acceptance). Owner Windows smoke 9/10, symlink fixture EPERM; full Windows drill optional for Linux deployment. Review gates remain open.

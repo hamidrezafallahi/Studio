@@ -15,7 +15,7 @@ const capture={runtime_image_id:'sha256:'+'b'.repeat(64),postgres_image_id:'sha2
 async function fixture(t){
   const root=await mkdtemp(join(tmpdir(),'studio-verify-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const identity=join(root,'identity'),out=join(root,'out'),work=join(root,'work'),assets=join(root,'assets');
-  for(const p of [out,work,assets])await mkdir(p);
+  for(const p of [out,work,assets])await mkdir(p,{mode:0o700});
   execFileSync('age-keygen',['-o',identity],{stdio:['ignore','ignore','pipe']});
   const recipient=execFileSync('age-keygen',['-y',identity],{encoding:'utf8'}).trim();
   await mkdir(join(assets,'folder'));await writeFile(join(assets,'folder','file'),'asset');
@@ -26,7 +26,7 @@ async function fixture(t){
     const manifestSha256=createHash('sha256').update(await readFile(join(path,'manifest.json.age'))).digest('hex');
     return {bundle:path,identity,workspaceRoot:work,manifestSha256,sourceCommit,schemaVersion};
   }
-  return {root,archive,bundle,identity};
+  return {root,archive,bundle,identity,recipient};
 }
 function checksum(header){
   header.fill(32,148,156);
@@ -69,4 +69,23 @@ test('USTAR validator rejects traversal, symlinks, special modes, truncation and
   ];
   for(const b of bad){const v=new AssetTarValidator();assert.throws(()=>{v.update(b);v.finish();});}
   const o=await f.bundle(bad[0]);await assert.rejects(withVerifiedBundle(o,()=>assert.fail('callback reached')),/Unsafe USTAR path/);
+});
+
+test('second import pass rejects replacement encrypted to the same public recipient',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  await assert.rejects(withVerifiedBundle(o,async ({decryptTo})=>{
+    const snapshot=(await readdir(o.workspaceRoot)).find(n=>n.startsWith('studio-restore-verify-'));
+    const replacement=execFileSync('age',['-e','-r',f.recipient],{input:Buffer.from('PGDMP replaced bytes')});
+    await writeFile(join(o.workspaceRoot,snapshot,'database.dump.age'),replacement);
+    await decryptTo('database.dump',new Writable({write(_c,_e,cb){cb();}}));
+  }),/Backup payload (length|integrity) mismatch/);
+});
+test('recovery identity is snapshotted before callback',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  await withVerifiedBundle(o,async ({decryptTo})=>{
+    await unlink(o.identity);
+    const chunks=[];
+    await decryptTo('database.dump',new Writable({write(c,_e,cb){chunks.push(c);cb();}}));
+    assert.equal(Buffer.concat(chunks).toString(),'PGDMP synthetic only');
+  });
 });

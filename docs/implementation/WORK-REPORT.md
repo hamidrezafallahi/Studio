@@ -542,3 +542,10 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **آزمون:** run 48806885068, code SHA 2151ed2, 15/15, 0 fail/skip; capture 1583ms, restore 2273ms (synthetic only). Both job logs verified. No rerun required for unchanged code; latest evidence-only revision does not itself claim a new CI run.
 - **نتیجه:** implementation and synthetic CI complete, T04.2 in_progress; PR #5 draft, no merge. Owner Windows drill, independent security review, real data/off-host recovery, key custody and retention approval still pending.
 - **بعدی:** owner local preflight and synthetic test, no existing volume or key changes, no app activation.
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2F
+- **هدف:** summarize handoff and review backup/restore security at ea18892.
+- **تغییرات:** backup-private-root, backup-payload, capture/verify/restore scripts and focused regressions; append-only docs. See T04-BACKUP-RESTORE.md F01–F04.
+- **آزمون:** owner Windows Node 22.19.0 + age 1.2.1, 9/10, symlink EPERM during fixture; Linux prior 15/15. New CI pending.
+- **نتیجه:** partial self-review, not independent security sign-off. Linux deployment is destination; Windows full drill optional. No T05/master/production writes, no owner data.
+- **بعدی:** validate targeted CI, independent review, then registry and Linux deployment acceptance; no merge without owner.

@@ -39,6 +39,7 @@ async function waitReady(pg){
 }
 const roleSql="CREATE ROLE studio_migrator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION; CREATE ROLE studio_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;";
 const safeRoleSql="SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls AND NOT rolreplication";
+const importRole='studio_recovery_import';
 const safeMembershipSql="SELECT count(*) FROM pg_auth_members WHERE member IN (SELECT oid FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator'))";
 export async function restoreDisposable(options){
   await localDocker();
@@ -54,7 +55,7 @@ export async function restoreDisposable(options){
     if(/[,\r\n]/.test(root))throw new Error('Recovery workspace path contains unsupported mount characters');
     const credentials=await mkdtemp(join(root,'studio-restore-db-secret-'));
     const secret=join(credentials,'db_admin');
-    let pgId=null,tarAttempted=false;
+    let pgId=null,tarAttempted=false,importRoleCreated=false;
     try{
       // New random disposable database administrator credential, NOT the Vault key.
       // Host directory is private; 0444 inside permits the official PG image to read it.
@@ -84,12 +85,20 @@ export async function restoreDisposable(options){
       await query(pgId,roleSql,'postgres');
       await query(pgId,"CREATE DATABASE studio OWNER studio_migrator TEMPLATE template0 ENCODING 'UTF8'",'postgres');
       await query(pgId,'REVOKE ALL ON DATABASE studio FROM PUBLIC; GRANT CONNECT ON DATABASE studio TO studio_app;','postgres');
-      // Trusted pinned dump only, serial transaction, no --clean, --create or source overwrite.
+      // The pinned dump remains trusted input. Use a genuinely non-superuser
+      // session (SET ROLE alone on a postgres session is not a security boundary).
+      // Application roles stay NOLOGIN throughout. The disposable import role
+      // can assume only the schema owner and is removed before acceptance.
+      await query(pgId,'CREATE ROLE '+importRole+' LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION; GRANT studio_migrator TO '+importRole+'; GRANT CONNECT ON DATABASE studio TO '+importRole+';','postgres');
+      importRoleCreated=true;
       await restoreStream(decryptTo,'database.dump',['exec','-i','--user','postgres',pgId,'pg_restore',
-        '--no-password','--exit-on-error','--single-transaction','--dbname=studio','--username=postgres']);
+        '--no-password','--exit-on-error','--single-transaction','--dbname=studio','--username='+importRole,'--role=studio_migrator']);
+      await query(pgId,'REVOKE CONNECT ON DATABASE studio FROM '+importRole+'; DROP ROLE '+importRole+';','postgres');
+      importRoleCreated=false;
       const migrations=JSON.parse(await query(pgId,"SELECT coalesce(json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version),'[]'::json) FROM schema_migrations"));
       if(JSON.stringify(migrations)!==JSON.stringify(envelope.capture.migrations))throw new Error('Restored migration history mismatch');
-      if(await query(pgId,safeRoleSql,'postgres')!=='2'||await query(pgId,safeMembershipSql,'postgres')!=='0')
+      if(await query(pgId,safeRoleSql,'postgres')!=='2'||await query(pgId,safeMembershipSql,'postgres')!=='0'
+        ||await query(pgId,"SELECT count(*) FROM pg_roles WHERE rolname='"+importRole+"'",'postgres')!=='0')
         throw new Error('Unsafe recovery application roles');
       const mount='type=volume,source='+assetsVolume+',target=/assets,volume-nocopy';
       // Fresh volume only; transient helpers use no network or application secrets.
@@ -111,7 +120,10 @@ export async function restoreDisposable(options){
           if(id===project)await docker(['stop','--time','10',tarName]);
         }catch{}
       }
-      if(pgId&&/^[a-f0-9]{64}$/.test(pgId))await docker(['stop','--time','20',pgId]).catch(()=>undefined);
+      if(pgId&&/^[a-f0-9]{64}$/.test(pgId)){
+        if(importRoleCreated)await query(pgId,'ALTER ROLE '+importRole+' NOLOGIN;','postgres').catch(()=>undefined);
+        await docker(['stop','--time','20',pgId]).catch(()=>undefined);
+      }
       throw new Error('Recovery failed; isolated namespace retained for inspection: '+project+' ('+e.message+')');
     }finally{
       // No restart is authorized; the temporary admin file is not retained.

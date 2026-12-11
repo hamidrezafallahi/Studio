@@ -2,11 +2,12 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, open, realpath, rm } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { validateManifest } from './backup-manifest.mjs';
+import { privateRoot } from './backup-private-root.mjs';
 
 export const recipientPattern = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
 const files = ['database.dump', 'assets.tar'];
@@ -32,10 +33,14 @@ async function encrypt(dir, name, recipient, source) {
   let bytes = 0n;
   const counter = new Transform({
     transform(chunk, _encoding, done) {
-      bytes += BigInt(chunk.length);
-      hash.update(chunk);
-      done(null, chunk);
-    }
+      try {
+        source.validator?.update(chunk);
+        bytes += BigInt(chunk.length);
+        hash.update(chunk);
+        done(null, chunk);
+      } catch (error) { done(error); }
+    },
+    flush(done) { try { source.validator?.finish(); done(); } catch (error) { done(error); } }
   });
   const age = spawn('age', ['-e', '-r', recipient], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const tasks = [
@@ -67,7 +72,7 @@ export async function writeEncryptedBackup({ root, recipient, metadata, capture,
   if (typeof verifyQuiescence !== 'function' || typeof source !== 'function') throw new Error('Backup gates required');
   // Validate metadata before opening any payload.
   validateManifest({ format_version: 1, metadata, files: files.map(name => ({ name, bytes: '1', sha256: '0'.repeat(64) })) });
-  const parent = await realpath(root);
+  const parent = await privateRoot(root);
   const dir = join(parent, 'studio-backup-' + randomUUID());
   await mkdir(dir, { mode: 0o700 });
   try {
