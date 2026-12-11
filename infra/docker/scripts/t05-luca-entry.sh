@@ -1,6 +1,10 @@
 #!/bin/sh
 # Only fixed synthetic Docker targets; never load host .env or accept DB URLs.
 set -eu
+# Fail closed before migration/provision/serve if the shell lost either marker.
+[ "${ServiceIdentity__WorkloadMcpClients__t05_stage_reader:-}" = true ] &&
+[ "${ContentIntegration__RequiredDelegatedApprovalClients__t05_stage_reader:-}" = true ] ||
+  { echo 'Synthetic MCP reader policy markers missing' >&2; exit 1; }
 secret() { cat "/run/secrets/$1"; }
 export ConnectionStrings__DefaultConnection="Host=luca-postgres;Port=5432;Database=luca_content_stage;Username=luca_content;Password=$(secret luca_content_db)"
 export ConnectionStrings__ServiceIdentity="Host=luca-postgres;Port=5432;Database=luca_identity_stage;Username=luca_identity;Password=$(secret luca_identity_db)"
@@ -21,7 +25,7 @@ case "$1" in
     done
     ;;
   provision)
-    export ServiceIdentity__Provision__ClientId=t05-stage-reader
+    export ServiceIdentity__Provision__ClientId=t05_stage_reader
     export ServiceIdentity__Provision__Scopes__0=articles.read
     export ServiceIdentity__Provision__ClientSecret="$(secret luca_reader)"
     exec dotnet Api.dll --t05-service-client=create

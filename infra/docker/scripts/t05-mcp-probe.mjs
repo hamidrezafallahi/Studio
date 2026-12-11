@@ -7,7 +7,7 @@ import { isApprovedMcpMetadata, readMcpEnvelope, resourceOnlyMcpFetch } from '..
 const origin = 'https://luca-t05.example.invalid:8443';
 const resource = origin + '/mcp/service';
 const issuer = origin + '/api/service-identity/';
-const clientId = 't05-stage-reader';
+const clientId = 't05_stage_reader';
 const signal = AbortSignal.timeout(60000);
 const allowed = new Map([
   [origin + '/health', 'GET'],
@@ -33,7 +33,11 @@ const oauthResult = async (label, response) => {
   let payload;
   try { payload = await response.json(); } catch { payload = null; }
   const code = knownOAuthErrors.has(payload?.error) ? payload.error : 'none-or-unrecognized';
-  console.log('T05 OAuth ' + label + ': HTTP ' + response.status + ', code=' + code);
+  // Print only the fixed-format public OpenIddict documentation identifier.
+  const ref = typeof payload?.error_uri === 'string'
+    ? /^https:\/\/documentation\.openiddict\.com\/errors\/(ID[0-9]{4})$/.exec(payload.error_uri)?.[1]
+    : undefined;
+  console.log('T05 OAuth ' + label + ': HTTP ' + response.status + ', code=' + code + ', reference=' + (ref ?? 'none'));
   return { payload, code };
 };
 let stage = 'readiness', session;

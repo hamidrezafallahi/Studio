@@ -8,13 +8,14 @@ x-luca-env: &luca-env
   ASPNETCORE_URLS: https://+:8443
   ServiceIdentity__Enabled: "true"
   ServiceIdentity__Issuer: https://luca-t05.example.invalid:8443/api/service-identity/
-  ServiceIdentity__WorkloadMcpClients__t05-stage-reader: "true"
+  # Use a shell-safe client ID: /bin/sh can discard environment keys containing '-'.
+  ServiceIdentity__WorkloadMcpClients__t05_stage_reader: "true"
   AgentInterface__ServiceEnabled: "true"
   AgentInterface__Enabled: "false"
   ContentIntegration__Enabled: "true"
   ContentIntegration__PublishEnabled: "false"
   ContentIntegration__DelegatedApprovalEnabled: "false"
-  ContentIntegration__RequiredDelegatedApprovalClients__t05-stage-reader: "true"
+  ContentIntegration__RequiredDelegatedApprovalClients__t05_stage_reader: "true"
   ContentIntegration__PublicBaseUrl: https://luca-t05.example.invalid:8443/
   Jwt__Issuer: t05-synthetic
   Jwt__Audience: t05-synthetic
