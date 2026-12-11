@@ -15,7 +15,7 @@ x-app-env: &app-env
   STUDIO_PUBLIC_URL: http://localhost:${STUDIO_DASHBOARD_PORT:-4300}
   STUDIO_SAMPLE_DATA: "false"
   STUDIO_TEXT_MODEL: template
-  STUDIO_BROWSER_PATH: /usr/bin/chromium
+  STUDIO_BROWSER_PATH: /usr/local/bin/studio-chromium
   STUDIO_FFMPEG_PATH: /usr/bin/ffmpeg
   STUDIO_FFPROBE_PATH: /usr/bin/ffprobe
 services:
@@ -59,6 +59,10 @@ services:
     volumes:
       - assets:/var/lib/studio/assets
     networks: [db, app]
+    # Staging only: allow Chromium user namespaces; retain seccomp and non-root.
+    security_opt:
+      - seccomp=./seccomp/chromium.json
+      - no-new-privileges:true
     shm_size: 256mb
     restart: unless-stopped
     stop_grace_period: 120s
@@ -77,6 +81,10 @@ services:
     volumes:
       - assets:/var/lib/studio/assets
     networks: [db]
+    # Staging only: allow Chromium user namespaces; retain seccomp and non-root.
+    security_opt:
+      - seccomp=./seccomp/chromium.json
+      - no-new-privileges:true
     shm_size: 256mb
     restart: unless-stopped
     stop_grace_period: 120s

@@ -60,6 +60,9 @@ ENV NODE_ENV=production STUDIO_PROFILE=server STUDIO_HOME=/var/lib/studio
 RUN apt-get update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends chromium chromium-sandbox ffmpeg fontconfig fonts-dejavu-core ca-certificates && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /var/lib/studio/assets
 COPY --from=runtime-deps --chown=node:node /app/ /app/
+# Keep Chromium's user-namespace sandbox; disable only its alternate setuid helper.
+RUN printf '#!/bin/sh\nexec /usr/bin/chromium --disable-setuid-sandbox "$@"\n' > /usr/local/bin/studio-chromium \
+    && chmod 0755 /usr/local/bin/studio-chromium
 USER node
 EXPOSE 4310
 ENTRYPOINT ["node", "infra/docker/scripts/entrypoint.mjs"]
