@@ -1,5 +1,6 @@
 // Linux operational path: no-follow, nonblocking opens and same descriptor throughout.
 import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { checkSize } from './backup-limits.mjs';
 export async function stableOpen(path,max,{privateFile=false}={}){
@@ -36,4 +37,21 @@ export async function openDirectory(path){
   if(process.platform!=='linux')throw new Error('Stable recovery directory access requires Linux');
   const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_DIRECTORY);
   return {h,path:'/proc/self/fd/'+h.fd};
+}
+
+// Hash the already opened descriptor; caller passes the SAME descriptor to age.
+// Explicit read positions avoid changing the inherited open-file offset.
+export async function hashOpened(f,signal){
+  const hash=createHash('sha256');
+  const chunk=Buffer.alloc(64*1024);
+  let offset=0;
+  while(BigInt(offset)<f.before.size){
+    signal?.throwIfAborted();
+    const length=Number(f.before.size-BigInt(offset)>BigInt(chunk.length)?BigInt(chunk.length):f.before.size-BigInt(offset));
+    const {bytesRead}=await f.h.read(chunk,0,length,offset);
+    if(!bytesRead)throw new Error('Backup input truncated');
+    hash.update(chunk.subarray(0,bytesRead));offset+=bytesRead;
+  }
+  await f.unchanged();
+  return hash.digest('hex');
 }

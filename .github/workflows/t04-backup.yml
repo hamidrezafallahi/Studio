@@ -12,14 +12,19 @@ on:
       - 'infra/docker/Dockerfile'
       - 'infra/docker/scripts/bootstrap-db.mjs'
   workflow_dispatch:
+concurrency:
+  group: t04-backup-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   manifest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '26.4.0'
@@ -27,10 +32,12 @@ jobs:
       - run: node --version && age --version && cat /etc/os-release
       - run: node --test infra/docker/scripts/backup-manifest.test.mjs infra/docker/scripts/backup-encrypted.test.mjs infra/docker/scripts/backup-verify.test.mjs infra/docker/scripts/backup-remediation.test.mjs
   capture:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '26.4.0'

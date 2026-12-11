@@ -81,3 +81,16 @@ test('size ceiling and pre-cancelled backup leave no completed directory',async 
   await assert.rejects(writeEncryptedBackup({...f.options,signal:c.signal}));
   assert.deepEqual(await readdir(f.out),[]);
 });
+
+test('in-flight capture cancellation removes incomplete output',async t=>{
+  const f=await fixture(t),controller=new AbortController();
+  const {PassThrough}=await import('node:stream');
+  const stream=new PassThrough();
+  const timer=setTimeout(()=>controller.abort(),30);
+  try{
+    await assert.rejects(writeEncryptedBackup({...f.options,signal:controller.signal,source:async()=>({
+      stream,done:Promise.resolve(),cancel:()=>stream.destroy()
+    })}));
+    assert.deepEqual(await readdir(f.out),[]);
+  }finally{clearTimeout(timer);stream.destroy();}
+});

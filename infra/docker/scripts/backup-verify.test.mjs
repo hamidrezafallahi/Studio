@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { Readable,Writable } from 'node:stream';
 import { writeEncryptedBackup } from './backup-encrypted.mjs';
 import { withVerifiedBundle } from './backup-verify.mjs';
-import { inventoryCandidate,digest } from './backup-trust.mjs';
+import { inventoryCandidate,digest,inventoryDigest } from './backup-trust.mjs';
 import { AssetTarValidator } from './backup-ustar.mjs';
 const sourceCommit='a'.repeat(40),schemaVersion='0001';
 const metadata={created_at:'2026-12-11T12:00:00.000Z',source_commit:sourceCommit,schema_version:schemaVersion,postgres_major:18,consistency:'quiesced'};
@@ -110,4 +110,19 @@ test('rejects symlinked identity and bundle payload',async t=>{
   await assert.rejects(withVerifiedBundle({...o,identity:other},()=>assert.fail()),/link/);
   const p=join(o.bundle,'database.dump.age'),target=join(f.root,'moved');await rename(p,target);await symlink(target,p);
   await assert.rejects(withVerifiedBundle(o,()=>assert.fail()));
+});
+
+test('inventory records exact ciphertext sizes and cannot describe incomplete backup',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const never=()=>assert.fail('callback reached');
+  const inventory={...o.inventory,file_bytes:{...o.inventory.file_bytes,'database.dump.age':String(BigInt(o.inventory.file_bytes['database.dump.age'])+1n)}};
+  await assert.rejects(withVerifiedBundle({...o,inventory,inventoryPin:inventoryDigest(inventory)},never),/inventory file size/);
+  await unlink(join(o.bundle,'COMPLETE'));
+  await assert.rejects(inventoryCandidate(o.bundle,{sourceCommit,schemaVersion,recipientPin:o.recipientPin,custodyId:'synthetic'}),/Incomplete/);
+});
+test('wrong native recovery identity fails approved recipient check',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const wrong=join(f.root,'wrong');
+  execFileSync('age-keygen',['-o',wrong],{stdio:['ignore','ignore','pipe']});
+  await assert.rejects(withVerifiedBundle({...o,identity:wrong},()=>assert.fail('callback reached')),/approved fingerprint/);
 });

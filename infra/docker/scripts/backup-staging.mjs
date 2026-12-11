@@ -61,6 +61,10 @@ async function inspectProject(project) {
   if(pgMount.length!==1||pgMount[0].Name!==project+'_pgdata')
     throw new Error('Expected Compose PostgreSQL volume');
   const pgdata=pgMount[0].Name;
+  for(const name of [pgdata,assets[0].Name]){
+    const driver=JSON.parse(await docker(['volume','inspect','--format','{"driver":{{json .Driver}},"options":{{json .Options}}}',name]));
+    if(driver.driver!=='local'||(driver.options!==null&&Object.keys(driver.options).length))throw new Error('Only ordinary local Docker volumes supported');
+  }
   if(await docker(['volume','inspect','--format','{{index .Labels "com.docker.compose.project"}}',pgdata])!==project)
     throw new Error('Unexpected PostgreSQL volume ownership');
   if(await docker(['ps','-q','--no-trunc','--filter','volume='+pgdata])!==pg.id)
@@ -90,6 +94,7 @@ async function snapshot(project,fencePid='0') {
   return { ...s, postgres_version_num: version, migrations,tables:JSON.parse(await query(s.pg,TABLES_SQL)) };
 }
 export async function backupStaging({ project, root, recipient, recipientPin, custodyId, sourceCommit, signal:inputSignal }) {
+  if(process.platform!=='linux')throw new Error('Operational backup requires Linux');
   approvedRecipient(recipient,recipientPin);
   if(!/^[A-Za-z0-9._-]{1,80}$/.test(custodyId??''))throw new Error('Approved custody reference required');
   const signal=abortDeadline(inputSignal);
@@ -105,9 +110,9 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   await localDocker();
   const initial = await snapshot(project);
   if(initial.migrations.at(-1).version!=='0007')throw new Error('Asset and security contract requires reviewed schema 0007');
-  const fence=await startFence(initial.pg,initial.tables,signal);
   const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
   const label='studio.capture.id='+helper;
+  const fence=await startFence(initial.pg,initial.tables,signal,helper+'-fence');
   try{
   const dbBytes=parseBytes(await query(initial.pg,'SELECT pg_database_size(current_database())'));
   if(dbBytes>MAX_PAYLOAD)throw new Error('Database exceeds reviewed staging capacity');
@@ -136,7 +141,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     await verifyQuiescence();
     const validator=payloadVerifier(name);
     if (name === 'database.dump') return {...streamDocker(['exec','--user','postgres',initial.pg,
-      'pg_dump','-w','-U','postgres','-d','studio','--format=custom','--snapshot='+fence.snapshot],signal),validator};
+      'pg_dump','-w','-U','postgres','-d','dbname=studio application_name='+helper+'-dump','--format=custom','--snapshot='+fence.snapshot],signal),validator};
     if (name !== 'assets.tar') throw new Error('Unsupported payload');
     const assets=assetArchiveVerifier(rows);
     return {...streamDocker(tarArgs,signal),validator:{
@@ -160,6 +165,10 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     // A killed Docker CLI may leave a container alive. Only stop our labelled helper.
     try{if(await docker(['inspect','--format','{{index .Config.Labels "studio.capture.id"}}',helper])===helper)await docker(['stop','--time','5',helper]);}catch{}
     await fence.close();
+    // The local Docker CLI can exit before a server-side backend does. Only
+    // terminate exact random application names owned by this invocation.
+    try{await query(initial.pg,"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres' AND application_name IN ('"+helper+"-fence','"+helper+"-dump')");}catch{}
+
   }
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

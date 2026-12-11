@@ -20,7 +20,7 @@ const docker = (args, options={}) => execFileSync('docker',
   {stdio:['pipe','pipe','pipe'],timeout:120000,...options});
 const query = (pg, sql, db='studio') => docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'}).trim();
 
-test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated restore/job safety',{timeout:360000},async t=>{
+test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated restore/job safety',{timeout:480000},async t=>{
   const ownerDrill=process.env.STUDIO_T04_DISPOSABLE_DRILL==='1';
   const ci=!ownerDrill&&process.env.GITHUB_ACTIONS==='true'&&process.env.CI==='true';
   assert.ok(ownerDrill||ci,'explicit owner disposable drill or GitHub Actions required');
@@ -52,8 +52,13 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     docker(['create','--name',name,...label,...args]);
     owned.push(name);
   };
-  if(ci){docker(['pull','postgres:18']);console.log('CI postgres image: '+docker(['image','inspect','--format','{{json .RepoDigests}}','postgres:18'],{encoding:'utf8'}).trim());}
-  else docker(['image','inspect','postgres:18']); // never pull during owner drill
+  if(ci){
+    const pinned='postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328';
+    docker(['pull',pinned]);docker(['tag',pinned,'postgres:18']);
+    const digests=JSON.parse(docker(['image','inspect','--format','{{json .RepoDigests}}','postgres:18'],{encoding:'utf8'}).trim());
+    assert.ok(digests.includes(pinned),'CI must use pinned PostgreSQL digest');
+    console.log('CI postgres image: '+JSON.stringify(digests));
+  }else docker(['image','inspect','postgres:18']); // never pull during owner drill
   const existingVolumes=docker(['volume','ls','--format','{{.Name}}'],{encoding:'utf8'}).split(/\s+/);
   const existingNames=docker(['ps','-a','--format','{{.Names}}'],{encoding:'utf8'}).split(/\s+/);
   assert.ok(!existingVolumes.includes(volume)&&!existingVolumes.includes(pgVolume));
@@ -209,6 +214,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   assert.equal(docker(['inspect','--format','{{.State.Running}}',failedIds[0]],{encoding:'utf8'}).trim(),'false');
   assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',failedIds[0]],{encoding:'utf8'}).trim(),'none');
   assert.equal((await stopInterruptedRecovery(workspaceRoot,rejected)).status,'QUARANTINED_STOPPED');
+  assert.equal((await readRecoveryJournal(workspaceRoot,rejected)).state,'QUARANTINED_STOPPED');
   if(ci){
     docker(['rm','-f',failedIds[0]]);
     for(const suffix of ['_pgdata','_assets']){

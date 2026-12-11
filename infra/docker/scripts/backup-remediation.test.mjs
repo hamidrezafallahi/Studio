@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp,rm,writeFile,rename,symlink,link,readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stableOpen,readStable } from './backup-stable-file.mjs';
+import { stableOpen,readStable,hashOpened } from './backup-stable-file.mjs';
 import { checkFreeBytes,checkSize,MAX_PAYLOAD,RESERVE,recoveryRequired } from './backup-limits.mjs';
-import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace } from './backup-recovery-journal.mjs';
+import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped } from './backup-recovery-journal.mjs';
 import { expectedAssets } from './backup-assets.mjs';
 import { normalizeSchema } from './backup-schema-security.mjs';
 
@@ -14,6 +14,7 @@ test('stable descriptor detects replacement/in-place mutation and rejects linked
   const p=join(root,'input');await writeFile(p,'original',{mode:0o600});
   const f=await stableOpen(p,64n);
   try{
+    const pin=await hashOpened(f);assert.equal(pin.length,64);
     await rename(p,join(root,'original'));await writeFile(p,'replaced',{mode:0o600});
     const b=Buffer.alloc(8);await f.h.read(b,0,8,0);assert.equal(b.toString(),'original');
     await writeFile(join(root,'original'),'modified');
@@ -42,7 +43,12 @@ test('durable recovery journal starts unverified and namespace stop rejects wron
   const j=await createRecoveryJournal(root,project,'b'.repeat(64));
   assert.equal((await readRecoveryJournal(root,project)).state,'RECOVERY_IN_PROGRESS');
   await j.set('RESTORE_VERIFIED');
-  assert.equal((await readRecoveryJournal(root,project)).state,'RESTORE_VERIFIED');
+  const verified=await readRecoveryJournal(root,project);
+  assert.equal(verified.state,'RESTORE_VERIFIED');
+  await recordStopped(root,verified,true);
+  const stopped=await readRecoveryJournal(root,project);
+  assert.equal(stopped.state,'QUARANTINED_STOPPED');
+  assert.equal(stopped.verification,'STRUCTURAL_RESTORE_VERIFIED');
   let stops=0;
   const fake=async args=>{if(args[0]==='ps')return 'c'.repeat(64);if(args[0]==='inspect')return JSON.stringify({name:'/studio-t04-worker',label:project,network:'none',restart:'no'});if(args[0]==='stop')stops++;};
   await assert.rejects(stopRecoveryNamespace(fake,project),/Unexpected recovery namespace/);
