@@ -1,0 +1,167 @@
+# Fresh synthetic integration only. Run through scripts/t05-stage.sh.
+name: studio-t05
+x-studio-runtime: &studio-runtime
+  image: ${T05_PROJECT:?run t05-stage.sh}-studio:dev
+  restart: "no"
+x-luca-env: &luca-env
+  ASPNETCORE_ENVIRONMENT: Staging
+  ASPNETCORE_URLS: https://+:8443
+  ServiceIdentity__Enabled: "true"
+  ServiceIdentity__Issuer: https://luca-t05.example.invalid:8443/api/service-identity/
+  ServiceIdentity__WorkloadMcpClients__t05-stage-reader: "true"
+  AgentInterface__ServiceEnabled: "true"
+  AgentInterface__Enabled: "false"
+  ContentIntegration__Enabled: "true"
+  ContentIntegration__PublishEnabled: "false"
+  ContentIntegration__DelegatedApprovalEnabled: "false"
+  ContentIntegration__RequiredDelegatedApprovalClients__t05-stage-reader: "true"
+  ContentIntegration__PublicBaseUrl: https://luca-t05.example.invalid:8443/
+  Jwt__Issuer: t05-synthetic
+  Jwt__Audience: t05-synthetic
+  Swagger__Enabled: "false"
+  Hangfire__DashboardEnabled: "false"
+  Logging__LogLevel__Default: Warning
+  SeoOps__SitePublicUrl: https://luca-t05.example.invalid:8443/
+  SeoOps__ApiPublicUrl: https://luca-t05.example.invalid:8443/
+  ContentAutomation__AdminBaseUrl: https://disabled.example.invalid/
+  ContentAutomation__ServiceAccountEmail: ""
+  ContentAutomation__ServiceAccountPassword: ""
+  ContentAutomation__ApiKey: ""
+  Zarinpal__MerchantId: ""
+  Zarinpal__CallbackUrl: https://disabled.example.invalid/
+x-luca-secrets: &luca-secrets [luca_content_db, luca_identity_db, luca_jwt, luca_tls, luca_signing, luca_encryption, luca_pfx_password, luca_seed]
+x-luca-runtime: &luca-runtime
+  image: ${T05_PROJECT:?run t05-stage.sh}-luca:dev
+  build:
+    context: ${T05_LUCA_ROOT:?run t05-stage.sh}/BackEnd
+    dockerfile: Dockerfile.prod
+    target: runtime
+  environment: *luca-env
+  secrets: *luca-secrets
+  entrypoint: ["/bin/sh", "/opt/t05/luca-entry.sh"]
+  volumes:
+    - ./scripts/t05-luca-entry.sh:/opt/t05/luca-entry.sh:ro
+  networks: [luca-db]
+  restart: "no"
+services:
+  postgres:
+    extends: {file: compose.yml, service: postgres}
+    restart: "no"
+  bootstrap:
+    extends: {file: compose.yml, service: bootstrap}
+    <<: *studio-runtime
+  migrate:
+    extends: {file: compose.yml, service: migrate}
+    <<: *studio-runtime
+  api:
+    extends: {file: compose.yml, service: api}
+    <<: *studio-runtime
+  # Build stage of the existing pinned Luca Dockerfile; never run it.
+  luca-build:
+    profiles: [build-only]
+    image: ${T05_PROJECT:?run t05-stage.sh}-luca-build:dev
+    build:
+      context: ${T05_LUCA_ROOT:?run t05-stage.sh}/BackEnd
+      dockerfile: Dockerfile.prod
+      target: build
+    network_mode: none
+    entrypoint: ["/bin/false"]
+  luca-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/luca_db_admin
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [luca_db_admin, luca_content_db, luca_identity_db]
+    volumes:
+      - luca-pgdata:/var/lib/postgresql/data
+      - ./scripts/t05-luca-db-init.sh:/docker-entrypoint-initdb.d/10-t05.sh:ro
+    networks: [luca-db]
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  luca-migrate:
+    image: ${T05_PROJECT:?run t05-stage.sh}-luca-migrate:dev
+    build:
+      context: ../..
+      dockerfile: infra/docker/t05-migrate.Dockerfile
+      additional_contexts:
+        luca-build: service:luca-build
+    environment: *luca-env
+    secrets: *luca-secrets
+    entrypoint: ["/bin/sh", "/opt/t05/luca-entry.sh"]
+    command: ["migrate"]
+    volumes:
+      - ./scripts/t05-luca-entry.sh:/opt/t05/luca-entry.sh:ro
+    networks: [luca-db]
+    restart: "no"
+    depends_on:
+      luca-postgres: {condition: service_healthy}
+  luca-provision:
+    <<: *luca-runtime
+    secrets: [luca_content_db, luca_identity_db, luca_jwt, luca_tls, luca_signing, luca_encryption, luca_pfx_password, luca_seed, luca_reader]
+    command: ["provision"]
+    depends_on:
+      luca-migrate: {condition: service_completed_successfully}
+  luca-api:
+    <<: *luca-runtime
+    secrets: [luca_content_db, luca_identity_db, luca_jwt, luca_tls, luca_signing, luca_encryption, luca_pfx_password, luca_seed, luca_ca]
+    command: ["serve"]
+    networks:
+      luca-db: {}
+      mcp:
+        aliases: [luca-t05.example.invalid]
+    volumes:
+      - ./scripts/t05-luca-entry.sh:/opt/t05/luca-entry.sh:ro
+      - luca-uploads:/app/wwwroot/uploads
+      - luca-backups:/app/backups
+    depends_on:
+      luca-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "--cacert", "/run/secrets/luca_ca", "--resolve", "luca-t05.example.invalid:8443:127.0.0.1", "https://luca-t05.example.invalid:8443/health"]
+      interval: 10s
+      timeout: 7s
+      retries: 18
+      start_period: 30s
+  probe:
+    image: ${T05_PROJECT:?run t05-stage.sh}-studio:dev
+    profiles: [probe]
+    entrypoint: ["node", "infra/docker/scripts/t05-mcp-probe.mjs"]
+    environment:
+      NODE_EXTRA_CA_CERTS: /run/secrets/luca_ca
+    secrets: [luca_ca, luca_reader]
+    networks: [app, mcp]
+    restart: "no"
+    depends_on:
+      api: {condition: service_healthy}
+      luca-api: {condition: service_healthy}
+networks:
+  db: {internal: true}
+  app: {internal: true}
+  luca-db: {internal: true}
+  mcp: {internal: true}
+volumes:
+  pgdata:
+  assets:
+  luca-pgdata:
+  luca-uploads:
+  luca-backups:
+secrets:
+  db_admin: {file: "${STUDIO_SECRETS_DIR:?run t05-stage.sh}/db_admin"}
+  db_app: {file: "${STUDIO_SECRETS_DIR:?run t05-stage.sh}/db_app"}
+  db_migrator: {file: "${STUDIO_SECRETS_DIR:?run t05-stage.sh}/db_migrator"}
+  master_key: {file: "${STUDIO_SECRETS_DIR:?run t05-stage.sh}/master_key"}
+  luca_db_admin: {file: "${T05_DIR:?run t05-stage.sh}/luca_db_admin"}
+  luca_content_db: {file: "${T05_DIR:?run t05-stage.sh}/luca_content_db"}
+  luca_identity_db: {file: "${T05_DIR:?run t05-stage.sh}/luca_identity_db"}
+  luca_jwt: {file: "${T05_DIR:?run t05-stage.sh}/luca_jwt"}
+  luca_seed: {file: "${T05_DIR:?run t05-stage.sh}/luca_seed"}
+  luca_tls: {file: "${T05_DIR:?run t05-stage.sh}/tls.pfx"}
+  luca_signing: {file: "${T05_DIR:?run t05-stage.sh}/signing.pfx"}
+  luca_encryption: {file: "${T05_DIR:?run t05-stage.sh}/encryption.pfx"}
+  luca_pfx_password: {file: "${T05_DIR:?run t05-stage.sh}/luca_pfx_password"}
+  luca_ca: {file: "${T05_DIR:?run t05-stage.sh}/tls.crt"}
+  luca_reader: {file: "${T05_DIR:?run t05-stage.sh}/luca_reader"}

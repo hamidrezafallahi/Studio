@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Fresh synthetic Linux Docker run; retains volumes and generated keys for inspection.
+set -euo pipefail
+umask 077
+[[ "$(uname -s)" == Linux ]] || { echo 'Native Linux or isolated Linux CI required' >&2; exit 1; }
+[[ $# == 1 ]] || { echo 'Usage: bash infra/docker/scripts/t05-stage.sh /absolute/path/to/pinned-luca-checkout' >&2; exit 1; }
+studio="$(cd "$(dirname "$0")/../../.." && pwd -P)"
+export T05_LUCA_ROOT="$(cd "$1" && pwd -P)"
+[[ "$studio" != "$T05_LUCA_ROOT" ]]
+[[ "$(git -C "$T05_LUCA_ROOT" rev-parse HEAD)" == 954bdc79f9a82420df64babbb9ec9d76dc887c9b ]] || { echo 'Luca pin mismatch' >&2; exit 1; }
+for root in "$studio" "$T05_LUCA_ROOT"; do
+  [[ -z "$(git -C "$root" status --porcelain)" ]] || { echo 'Use a clean checkout' >&2; exit 1; }
+done
+unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+docker_cmd=(docker --host unix:///var/run/docker.sock)
+"${docker_cmd[@]}" info --format '{{.OSType}}' | grep -qx linux
+export T05_DIR="$(mktemp -d /tmp/studio-t05.XXXXXXXX)"
+export T05_PROJECT="studio-t05-$(openssl rand -hex 8)"
+export STUDIO_SECRETS_DIR="$T05_DIR/studio"
+node "$studio/infra/docker/scripts/init-secrets.mjs" "$STUDIO_SECRETS_DIR"
+for f in luca_db_admin luca_content_db luca_identity_db luca_jwt luca_reader luca_seed luca_pfx_password; do
+  openssl rand -hex 32 > "$T05_DIR/$f"
+done
+for purpose in tls signing encryption; do
+  case "$purpose" in
+    tls) subject='/CN=luca-t05.example.invalid'; usage='digitalSignature,keyEncipherment'; extra=(-addext 'subjectAltName=DNS:luca-t05.example.invalid' -addext 'extendedKeyUsage=serverAuth') ;;
+    signing) subject='/CN=t05-synthetic-signing'; usage='digitalSignature'; extra=() ;;
+    encryption) subject='/CN=t05-synthetic-encryption'; usage='keyEncipherment'; extra=() ;;
+  esac
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7 -sha256 -subj "$subject" \
+    -addext "keyUsage=critical,$usage" "${extra[@]}" -keyout "$T05_DIR/$purpose.key" -out "$T05_DIR/$purpose.crt" >/dev/null 2>&1
+  openssl pkcs12 -export -in "$T05_DIR/$purpose.crt" -inkey "$T05_DIR/$purpose.key" \
+    -out "$T05_DIR/$purpose.pfx" -passout "file:$T05_DIR/luca_pfx_password"
+done
+# Individual Compose secret mounts must be readable by the non-root runtime.
+chmod 0444 "$T05_DIR"/luca_* "$T05_DIR"/*.pfx "$T05_DIR/tls.crt"
+compose=("${docker_cmd[@]}" compose --env-file /dev/null -f "$studio/infra/docker/compose.t05.yml" -p "$T05_PROJECT")
+echo "Synthetic project: $T05_PROJECT; private directory: $T05_DIR"
+echo "Studio revision: $(git -C "$studio" rev-parse HEAD)"
+echo "Luca revision: $(git -C "$T05_LUCA_ROOT" rev-parse HEAD)"
+# No existing project, volumes or network may be adopted.
+[[ -z "$("${docker_cmd[@]}" ps -aq --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
+[[ -z "$("${docker_cmd[@]}" volume ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
+[[ -z "$("${docker_cmd[@]}" network ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
+"${compose[@]}" --profile build-only --profile probe config --quiet
+"${compose[@]}" --profile build-only build api luca-build luca-migrate luca-api
+# Start only the fixed fresh synthetic services. No dashboard, worker or Telegram.
+"${compose[@]}" up -d --wait --wait-timeout 300 api luca-api
+version="$("${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 -c 'SELECT max(version) FROM schema_migrations')"
+[[ "$version" == 0008 ]]
+"${compose[@]}" --profile probe run --rm --no-deps probe
+"${compose[@]}" ps -a
+# Stop, do not delete any volume or keys. No restart/replay authorization.
+"${compose[@]}" stop api luca-api postgres luca-postgres
+echo 'T05 synthetic smoke complete; volumes and private directory retained. No operational acceptance.'
