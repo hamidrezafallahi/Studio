@@ -34,7 +34,9 @@ for purpose in tls signing encryption; do
 done
 # Individual Compose secret mounts must be readable by the non-root runtime.
 chmod 0444 "$T05_DIR"/luca_* "$T05_DIR"/*.pfx "$T05_DIR/tls.crt"
-compose=("${docker_cmd[@]}" compose --env-file /dev/null -f "$studio/infra/docker/compose.t05.yml" -p "$T05_PROJECT")
+# additional_contexts service:luca-build must remain visible for every Compose command.
+# Explicit service targets below keep the build-only and probe services out of up.
+compose=("${docker_cmd[@]}" compose --env-file /dev/null -f "$studio/infra/docker/compose.t05.yml" -p "$T05_PROJECT" --profile build-only --profile probe)
 echo "Synthetic project: $T05_PROJECT; private directory: $T05_DIR"
 echo "Studio revision: $(git -C "$studio" rev-parse HEAD)"
 echo "Luca revision: $(git -C "$T05_LUCA_ROOT" rev-parse HEAD)"
@@ -42,14 +44,14 @@ echo "Luca revision: $(git -C "$T05_LUCA_ROOT" rev-parse HEAD)"
 [[ -z "$("${docker_cmd[@]}" ps -aq --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
 [[ -z "$("${docker_cmd[@]}" volume ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
 [[ -z "$("${docker_cmd[@]}" network ls -q --filter "label=com.docker.compose.project=$T05_PROJECT")" ]]
-"${compose[@]}" --profile build-only --profile probe config --quiet
-"${compose[@]}" --profile build-only --profile probe config --format json | node "$studio/infra/docker/scripts/t05-verify-compose.mjs" "$T05_PROJECT"
-"${compose[@]}" --profile build-only build api luca-build luca-migrate luca-api
+"${compose[@]}" config --quiet
+"${compose[@]}" config --format json | node "$studio/infra/docker/scripts/t05-verify-compose.mjs" "$T05_PROJECT"
+"${compose[@]}" build api luca-build luca-migrate luca-api
 # All resources are newly named and synthetic; stop only this project on failure.
 cleanup() {
   result=$?
   trap - EXIT INT TERM
-  if ! timeout 120 "${compose[@]}" --profile probe stop; then
+  if ! timeout 120 "${compose[@]}" stop; then
     echo 'Staging stop not confirmed; inspect this exact synthetic project, retain volumes.' >&2
     result=1
   fi
@@ -59,7 +61,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Start only the fixed fresh synthetic services. No dashboard, worker or Telegram.
-"${compose[@]}" up -d --wait --wait-timeout 300 api luca-api
+"${compose[@]}" up -d --no-build --wait --wait-timeout 300 api luca-api
+# Neither the build-only service nor the one-shot probe is a startup dependency.
+[[ -z "$("${compose[@]}" ps -aq luca-build probe)" ]]
 "${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 \
   -c "SELECT json_agg(json_build_object('version',version,'checksum',checksum) ORDER BY version) FROM schema_migrations" |
 "${compose[@]}" exec -T api node --input-type=module -e '
@@ -70,9 +74,9 @@ trap 'exit 143' TERM
 '
 trigger="$("${compose[@]}" exec -T postgres psql -X -U postgres -d studio -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_trigger WHERE tgrelid='public.action_intents'::regclass AND tgname='action_intents_receipt_write_once' AND tgfoid='app.guard_article_receipt_commitment()'::regprocedure AND tgenabled='O' AND NOT tgisinternal")"
 [[ "$trigger" == 1 ]]
-"${compose[@]}" --profile probe run --rm --no-deps probe
+"${compose[@]}" run --rm --no-deps probe
 "${compose[@]}" ps -a
 # Stop, do not delete any volume or keys. The exit trap also handles failures.
-"${compose[@]}" --profile probe stop
+"${compose[@]}" stop
 trap - EXIT INT TERM
 echo 'T05 synthetic smoke complete; volumes and private directory retained. No operational acceptance.'
