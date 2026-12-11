@@ -469,3 +469,132 @@ Owner pulled 57e4e5f successfully; merged build failed in dashboard build, not i
 
 ### T04.1-Integration — acceptance of staging foundation (2026-12-11)
 Owner rebuilt both runtime and dashboard images successfully in 54.8s after the pnpm workspace fix (18e8973; tested branch head 7724699). Runtime manifest list sha256:ebd8aaf007b3893122778472a455b304c1de7b480b48c69d48857daa6cacec34. Compose up succeeded: PostgreSQL/API/dashboard healthy, bootstrap/migrate exited 0, worker running (no worker healthcheck). Migration: 0 applied, schema 0007. Actual HtmlRenderer synthetic smoke PASS in both API and worker (PNG 128x96, CDP measurement verified). Dashboard health confirmed on a second ps -a after startup. Evidence from owner Docker Desktop Linux container console, not independently run by agent. Previous shared-volume/Vault fixture verification passed before integration; cleanup, full DB-backed Vault/asset workflow, authenticated dashboard interaction on integrated revision and real worker job processing not confirmed. Master 797793b unchanged at review, PR #2 clean and zero commits behind. Owner authorized merging staging foundation after dashboard health gate; no production promotion. Only documentation changed after this tested revision. T04.1 integration gate passed for staging; T04 remains open for backup/restore (T04.2), security review of seccomp and native Linux, registry/CI, HTTPS, controlled provider egress and full workflow acceptance. No real credentials, external publish or spend. T05.2B PR #4 is separate.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2A
+- **هدف برش:** versioned inner backup manifest, integrity checks, separate restore design.
+- **فایل‌های اصلی:** `infra/docker/scripts/backup-manifest.mjs`, `backup-manifest.test.mjs`, `.github/workflows/t04-backup.yml`, `docs/implementation/T04-BACKUP-RESTORE.md` and append-only shared docs.
+- **فرمان آزمون:** `node --test infra/docker/scripts/backup-manifest.test.mjs` — pending CI; no local pass claimed.
+- **محیط:** connector writes; chat sandbox Node 22.16, no Docker; CI Node 26.4; synthetic fixtures only.
+- **نتیجه:** partial. Base 00731ea, branch `infra/t04.2-backup-restore`; commit is the Git revision containing this entry. Draft PR to be opened; no merge.
+- **مانع:** actual PostgreSQL/assets capture, encryption/key custody, retention and isolated restore not yet implemented; no Docker evidence.
+- **برش بعدی:** focused CI then T04.2B guarded backup workflow, no T05 branch or production changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2B.1
+- **هدف:** encrypted streaming backup and staging-only quiescence checks.
+- **فایل‌ها:** `infra/docker/scripts/backup-encrypted.mjs`, `backup-staging.mjs`, `backup-encrypted.test.mjs`, `.github/workflows/t04-backup.yml`, append-only docs.
+- **آزمون:** previous CI 48801969572 success at 8cfe49a verified; new Node 26.4 + age synthetic tests pending. No Docker/age available in chat sandbox; no real dump/restore run here.
+- **نتیجه:** partial / in_progress. Branch infra/t04.2-backup-restore, draft PR #5. Commit is revision containing this entry. No merges or source service mutations.
+- **مانع:** exclusive maintenance requires operator coordination, sender authenticity/provenance and power-loss/Windows ACL review; actual PG18/assets capture and restore, key escrow and retention approval still pending.
+- **بعدی:** check focused CI then disposable capture integration and isolated restore; worker/Telegram disabled, no T05 changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2B.2
+- **هدف:** actual PG18/Assets encrypted capture acceptance and negative source guards.
+- **فایل‌ها:** `backup-capture.integration.mjs`, `.github/workflows/t04-backup.yml`, append-only docs.
+- **آزمون:** B.1 CI 48803481768 success (verified job and head); B.2 command `node --test infra/docker/scripts/backup-capture.integration.mjs` pending in GitHub Actions. Synthetic DB and asset, no Studio worker. No local Docker.
+- **نتیجه:** partial. Commit is revision containing this entry; PR #5 draft, same branch only. No master/production/T05 writes.
+- **مانع:** restore and DB-backed Vault/job safety not yet proven; operational retention/key custody pending.
+- **بعدی:** verify capture CI, then isolated restore implementation.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2C.1
+- **هدف:** verify encrypted recovery input before any DB or asset mutation.
+- **فایل‌ها:** `backup-verify.mjs`, `backup-ustar.mjs`, `backup-verify.test.mjs`, T04 CI and append-only docs.
+- **آزمون:** B.2 run 48803937708 success, verified both jobs at f2f42c1. C.1 synthetic age/USTAR tests pending. No local Docker.
+- **نتیجه:** partial; PR #5 draft; commit is revision containing this entry. No master/production/T05 writes.
+- **مانع:** actual restore, DB-backed Vault/job safety, trusted inventory/key custody/owner-side acceptance pending.
+- **بعدی:** verify C.1 CI then C.2 isolated restoration, no app execution.
+
+- C.1 follow-up: source review corrected standard USTAR NUL+space octal checksum parsing; focused CI to verify new head. No other changes.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2C.2
+- **هدف:** actual isolated PG18 and Assets restore after authenticated bundle verification.
+- **فایل‌ها:** `backup-restore-disposable.mjs`, `backup-capture.integration.mjs`, append-only docs.
+- **آزمون:** C.1 run 48804649648 12 pass/2 fail (USTAR checksum padding), fix 001d912, 48804761712 success. New capture+restore integration CI pending; no local Docker.
+- **نتیجه:** partial; recovery only, roles NOLOGIN, no worker/API/Telegram/egress, distinct volumes. PR #5 draft; no T05/master/production writes.
+- **مانع:** DB-backed Vault, asset reference validation, actual Studio migrations/roles and job safety, key custody/off-host/Windows drill pending.
+- **بعدی:** validate C.2 CI then synthetic real schema and Vault/job-safety gates.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2D
+- **هدف:** actual Studio DB schema, Vault and asset recovery plus job/Telegram quarantine proof.
+- **فایل‌ها:** `backup-studio-fixture.integration.mjs`, `backup-capture.integration.mjs`, append-only docs.
+- **آزمون:** C.2 run 48805405452 success at 59520cb; D full schema test pending in CI; no local Docker.
+- **نتیجه:** partial / in_progress. Same PR #5, same branch; no app/network/signing/T05 changes. Synthetic SQL fixture and real Vault/AssetStore classes, no owner key or actual publication.
+- **مانع:** D CI, DR runbook, independent security review, owner-side Windows/native drill, off-host inventory/key custody/retention, reconciliation before future cutover.
+- **بعدی:** validate D, fix any failure, write runbook and report acceptance limits.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2E
+- **هدف:** DR runbook, explicit non-destructive owner synthetic drill, evidence and PG volume guard.
+- **فایل‌ها:** `backup-capture.integration.mjs`, `backup-studio-fixture.integration.mjs`, `backup-staging.mjs`, `T04-DISASTER-RECOVERY-RUNBOOK.md`, `evidence/T04/backup-restore-ci.md`, shared docs.
+- **آزمون:** D CI 48806077294 success at 61c4264: logs 14+1 pass, 0 fail/skip, integration 34.549s. E CI pending; no owner commands executed.
+- **نتیجه:** partial / in_progress; branch infra/t04.2-backup-restore, PR #5 draft. Commit is revision containing this entry. No master/production/T05 writes.
+- **مانع:** final CI, owner-side Windows/native drill and evidence, independent security review, inventory/retention/key custody; real data restore and cutover are separate authorization gates.
+- **بعدی:** validate E CI, then owner preflight step-by-step. No merge or deploy.
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2E CI closure
+- **هدف:** record exact tested revision and final evidence.
+- **فایل‌ها:** documentation only (progress, work report, T04 plan, evidence).
+- **آزمون:** run 48806885068, code SHA 2151ed2, 15/15, 0 fail/skip; capture 1583ms, restore 2273ms (synthetic only). Both job logs verified. No rerun required for unchanged code; latest evidence-only revision does not itself claim a new CI run.
+- **نتیجه:** implementation and synthetic CI complete, T04.2 in_progress; PR #5 draft, no merge. Owner Windows drill, independent security review, real data/off-host recovery, key custody and retention approval still pending.
+- **بعدی:** owner local preflight and synthetic test, no existing volume or key changes, no app activation.
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2F
+- **هدف:** summarize handoff and review backup/restore security at ea18892.
+- **تغییرات:** backup-private-root, backup-payload, capture/verify/restore scripts and focused regressions; append-only docs. See T04-BACKUP-RESTORE.md F01–F04.
+- **آزمون:** owner Windows Node 22.19.0 + age 1.2.1, 9/10, symlink EPERM during fixture; Linux prior 15/15. New CI pending.
+- **نتیجه:** partial self-review, not independent security sign-off. Linux deployment is destination; Windows full drill optional. No T05/master/production writes, no owner data.
+- **بعدی:** validate targeted CI, independent review, then registry and Linux deployment acceptance; no merge without owner.
+
+- F follow-up: 48810176783 capture succeeded, focused 16/17 due missing readdir import. Corrected fixture, use in-memory age identity, reject high-bit USTAR numeric fields; integration negatives prepared transactions and unprivileged restore of postgres-owned object. Fresh CI pending.
+
+### 2026-12-11 — T04.2F security regression closure
+- Verified run 48810633313 on be95727: 17 focused + 1 full integration passed, no failed/skipped. Capture 1984ms, restore 2608ms synthetic. Earlier failed fixture import corrected. This follow-up documentation only; no new CI claimed on docs SHA. First self-review complete, independent reviewer and native Linux/operational acceptance pending; PR #5 remains draft. Next: independent review before any merge or T04.3 registry implementation. No production, T05, existing volumes or owner keys touched.
+
+### T04.2G.1 — SR-03/04/05 initial remediation
+Independent review result REQUEST CHANGES (owner-supplied findings; no review content in GitHub discussion). Linux-only operational restore: stable directory/file descriptors, O_NOFOLLOW/O_NONBLOCK, fstat before/after, bounded copies, age identity from memory and ciphertext from inherited descriptor. Approved recipient SHA-256 from independently authenticated owner custody; candidate inventory has explicit BACKUP_COMPLETED state, canonical digest and custody reference; restore requires independently obtained inventory pin and approved recipient fingerprint (not authenticity by hash alone). New staging defaults 8 GiB per payload, 256 MiB filesystem reserve, 15 minute stream deadline, signal propagation; capacity and Docker-side cleanup further work pending. CLI changes breaking old experimental commands; do not run operational commands until final runbook and independent review. Synthetic tests only; CI pending. SR01/02/06/07/08/09/10 open. No merge or T05 changes.
+
+### T04.2G.2 — SR-01/02 initial remediation
+Add PostgreSQL transaction-held SHARE locks on reviewed public/app tables, advisory transaction lock, exported snapshot for pg_dump, backend health check, existing lifecycle/session/prepared checks (exclude only exact fence PID), second streaming archive SHA comparison before COMPLETE. Cross-check all schema 0007 assets rows, scoped content_revisions.asset_ids, parent references, Zernio asset ID/version/checksum; compare content-addressed paths, byte counts and SHA256 during capture and separately re-read restored assets volume. Orphans counted not removed. Explicit schema 0007 gate; bounded row count/SQL output; no host filesystem snapshot or malicious admin guarantee. Recipient fingerprint and custody ID now bound inside encrypted manifest and independent inventory. Synthetic integration regressions added for missing/same-size corrupt files; CI pending. Further SR05/06/07/08/09/10 work remains.
+
+### T04.2G.3 — SR05/06/07/08/09/10 remediation
+G.1 CI 48815669673 failed due inventory regex escaping, fixed G.2. G.2 CI 48816186619 manifest succeeded, integration failed interactive psql SELECT terminators; fixed. Add source DB/assets capacity estimates, bound database_bytes in manifest, conservative Docker volume capacity gate; inspect actual restored schema and DB ACL against fresh isolated reference database created solely from locally reviewed checksum-matching migrations; check incoming/outgoing role memberships and no unexpected login. Add durable private recovery journal before Docker resources, explicit RESTORE_VERIFIED only after schema/asset/role/isolation gates, stop-only crash quarantine with label/name/network verification, fail state if stop cannot be verified; no volume deletion. Remove temporary disposable password file after init. Add regression tests stable FD, capacity, asset metadata, journal, live fence DML/competing lock and malicious ACL/RLS restore. CI path coverage expanded and action SHAs/package version pinned; runner/image digest still needs follow-up. Pending validation; no claim independent approval or real data acceptance.
+
+### T04.2G.4 — final hardening before independent re-review
+G.3 CI 48817073159 passed 24 focused + 1 integration, 0 failed/skipped. Strengthen manifest digest binding to the same inherited descriptor used by age; pin private encrypted snapshot directory; inventory exact ciphertext file sizes and marker, preflight aggregate space, reject wrong approved native identity. Linux operational commands fail closed on other platforms. Source ordinary local volume driver checks, exact tagged PG backup/fence backend cleanup, recovery local volume/asset UID/GID/mode checks, cancellable readiness, durable stop journal retaining prior structural verification. Explicit scope of RESTORE_VERIFIED: structural/schema/ACL/role/referenced asset integrity only, NOT original Vault key decryption, cutover or provider reconciliation. Pin runner ubuntu-26.04 (official actions/runner-images README confirms label), exact actions, Node 26.4.0, age package 1.2.1-1build1, postgres RepoDigest observed in G.3 CI postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328. Runner/kernel and apt mirror updates remain possible; fail closed if pinned inputs unavailable. Add cancellation, wrong identity, inventory size/completion and journal regressions; new CI pending.
+
+### T04.2G.5 — final acceptance contract
+Add direct semantic recovery negative (pinned encrypted synthetic bundle missing referenced asset), dangling JSON reference capture negative, bounded archive rescans, static narrow CI/runbook regression, authoritative Linux DR runbook, decisions and README supersession. Independent re-review and native Linux operational acceptance remain open. No merge, T05, existing data or production changes; new CI pending.
+
+### 2026-12-11 — ChatGPT/GitHub — T04.2G remediation handoff
+Baseline 07ab614; five remediation commits f6e2ae4, 5f638c2, e62b578, a63fb7c, ad6120c. Scope: SR-01–10 only, all modifications in backup scripts/tests, targeted CI and docs. First two CI attempts failed fixture/implementation regex and psql terminator; fixed, no weakened gates. Final run 48818519606 exact ad6120c: 29 focused + 1 real full integration passed, no skips/failures, synthetic capture 5317ms/restore 5332ms/integration 80592ms. Full finding matrix and limitations in evidence/T04/backup-restore-ci.md; authoritative DR runbook updated. Evidence-only commit after tested SHA. Owner Windows drill optional, operational scripts Linux-only; independent review and Linux/actual data/custody/reconciliation remain open. No merge, T05, production, original Compose or secrets changed. Stop before T04.3; next independent reviewer.
+
+### T04.2G-R1 — targeted remediation in progress
+Baseline 2355507; owner-reported re-review closes SR01/02/03/04/06/08/09/10 code scope, operational gates unchanged. Shared Docker runner passes global signal to all main commands and streams, waits for close after AbortError, separate bounded cleanup; uncertain daemon lifecycle outcomes fail closed, namespace label/name cross-check and re-enumeration, explicit journal write errors. Envelope/inventory/marker v2 only; v1 experimental bundles rejected, recapture rather than rewrite. Fault injection and CI pending; no deployment/merge.
+
+### T04.2G-R1 fault-injection slice
+Preserve primary capture error with uncertainty, durable stop intent, sticky uncertainty from crash/failed lifecycle RPC, explicit journal failure. Add subprocess abort/timeout/close tests, simulated daemon create/start timeout/nonzero, delayed resources, stop lost response, namespace mismatch, real filesystem journal fault, and legacy format rejection. Include only targeted backup CI; retain synthetic volumes too (ephemeral CI runner storage). CI pending.
+
+### T04.2G-R1 — additional targeted verification
+Persist pending failure cleanup before stop, preserve explicit transient journal error, wait for tagged PostgreSQL backend termination, separate actual Stop timeout/nonzero child from daemon response, real synthetic Docker exec cancellation regression. Prior R1.1 CI 48824321318 failed capture error diagnostic (not weakened gate); fixed in f0d5f4c. R1.2 focused 41/41 in run 48824686289; final CI pending. No new unrelated scope.
+
+### 2026-12-11 — ChatGPT/GitHub — T04.2G-R1 handoff
+Baseline 2355507; scope only RR-01/02/03. Commits 0442da2, f0d5f4c, 6780ac7. Changed backup Docker/format helpers, staging/restore/fence/schema/crypto/trust/journal/verification, focused tests and integration/CI, DR runbook and reports. First CI 48824321318 failed diagnostic assertion; repaired without bypass. Second 48824686289 passed 42/42. Exact final code 6780ac723d0fbd36731e758283a292bbd7c78411, CI 48825153469 44 focused + 1 full integration passed; real isolated PG Docker exec cancellation and cleanup, simulated lifecycle daemon faults and real filesystem journal fault, strict v1 rejection. Evidence contains exact job IDs and residual limitations. No explicit volume deletion, no T05/production/owner secrets/worker/Telegram/publication or merge. Final independent re-review and native Linux/operational gates remain open. Evidence-only follow-up after exact tested code.
+
+### 2026-12-11 — ChatGPT/GitHub — T04.2 Security Sign-off and Merge Readiness
+
+## T04.2 — Security sign-off and merge readiness (2026-12-11)
+
+Owner supplied Final Independent Security Re-review: Code Security Approval APPROVE; SR-01–10 accepted within reviewed code scope; RR-01/02/03 resolved; no merge blocker identified by reviewer; Operational Acceptance PENDING; Production Readiness NOT APPROVED. Scope is reviewed HEAD 33b9bfee91431543fae4ad81487226f86b19a9c2, exact tested code 6780ac723d0fbd36731e758283a292bbd7c78411. GitHub review submissions and review threads were empty at inspection; this records the owner-reported independent review, not a GitHub APPROVE review submission by this agent. No R2 absent a new documented finding.
+
+Verified GitHub evidence: [CI 48825153469](https://github.com/hamidrezafallahi/Studio/actions/runs/48825153469) completed success on tested code, 44 focused + 1 integration, 45/45, zero fail/skip. Compare tested code to reviewed HEAD: exactly one docs-only commit (PROGRESS, WORK-REPORT, DR Runbook, CI Evidence). Additional [CI 48825668367](https://github.com/hamidrezafallahi/Studio/actions/runs/48825668367) completed success on reviewed HEAD itself; job 150126087967 44/44 and job 150126089161 1/1, no fail/skip, live Docker cancellation evidence confirmed in logs. No new test run claimed for this sign-off documentation commit.
+
+Master at CI and current master: 00731ead840a567d3b9b9366ad4f9dca90f77572. Reviewed branch 22 commits ahead, 0 behind, merge base equals master; PR #5 Open/Draft/unmerged, mergeable=true, mergeable_state=clean, no reported conflict. Base unchanged, no new integration validation required specifically due to base movement at this snapshot. Both check-runs manifest and capture succeeded on tested and reviewed SHAs. Combined legacy status list empty. Branch metadata protected=false, protection.enabled=false, required_status_checks enforcement off, contexts/checks empty; visible repository rulesets list empty. Full branch protection endpoint returned 403 (integration lacks access), effective branch rules endpoint unavailable to connector. Therefore no mandatory check visible, but do not claim exhaustive policy verification; owner must confirm effective rules/required reviews/checks in GitHub before authorizing merge. Existing T04 CI and all owner gates remain mandatory project acceptance criteria regardless of GitHub enforcement.
+
+Decision: code security signed off in reviewed scope; conditional merge readiness, not merge authorization. PR stays Draft. Before any ready/merge action re-check exact head/base, docs-only delta, current required checks/policies, and obtain explicit owner permission. If base or executable scope changes, require integration validation and targeted security review as appropriate. No automatic merge, deployment, R2 or T05 changes. T04.2H plan prepared at [T04.2H-LINUX-ACCEPTANCE.md](T04.2H-LINUX-ACCEPTANCE.md); not executed. All operational gates remain pending (maintenance, key custody, authenticated independent off-host inventory, provenance, native Linux drill, capacity/retention/RPO/RTO, separate real-data/Vault drill, uncertainty handling, post-backup effects/Telegram reconciliation before future cutover). No owner secrets used, no worker/poller/API/real publication activated, no volume deletion.
+
+Documentation-only scope: PROGRESS, WORK-REPORT, CI Evidence, DR Runbook and new H acceptance plan; no executable code or workflow changes. Next: owner policy/merge authorization and separately approved H.1 preflight. No new unrelated testing.

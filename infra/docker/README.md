@@ -47,3 +47,26 @@ Owner pulled 57e4e5f successfully; merged build failed in dashboard build, not i
 
 ### T04.1-Integration — acceptance of staging foundation (2026-12-11)
 Owner rebuilt both runtime and dashboard images successfully in 54.8s after the pnpm workspace fix (18e8973; tested branch head 7724699). Runtime manifest list sha256:ebd8aaf007b3893122778472a455b304c1de7b480b48c69d48857daa6cacec34. Compose up succeeded: PostgreSQL/API/dashboard healthy, bootstrap/migrate exited 0, worker running (no worker healthcheck). Migration: 0 applied, schema 0007. Actual HtmlRenderer synthetic smoke PASS in both API and worker (PNG 128x96, CDP measurement verified). Dashboard health confirmed on a second ps -a after startup. Evidence from owner Docker Desktop Linux container console, not independently run by agent. Previous shared-volume/Vault fixture verification passed before integration; cleanup, full DB-backed Vault/asset workflow, authenticated dashboard interaction on integrated revision and real worker job processing not confirmed. Master 797793b unchanged at review, PR #2 clean and zero commits behind. Owner authorized merging staging foundation after dashboard health gate; no production promotion. Only documentation changed after this tested revision. T04.1 integration gate passed for staging; T04 remains open for backup/restore (T04.2), security review of seccomp and native Linux, registry/CI, HTTPS, controlled provider egress and full workflow acceptance. No real credentials, external publish or spend. T05.2B PR #4 is separate.
+
+
+## T04.2 backup/restore (in progress)
+
+**Current authoritative T04.2G procedure:** [DR Runbook](../../docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md). Historical B–F notes below are retained for audit only; do not execute old commands. Operational backup/restore is Linux-only; use current approved recipient/inventory command signatures, independent review and owner gates. BACKUP_COMPLETED is not RESTORE_VERIFIED or production acceptance.
+See [T04.2 plan and gates](../../docs/implementation/T04-BACKUP-RESTORE.md). `scripts/backup-manifest.mjs` is an internal integrity helper, **not** a runnable backup/restore command. Do not create real plaintext backup artifacts with this slice. Focused synthetic tests: `node --test infra/docker/scripts/backup-manifest.test.mjs`. Actual encrypted backups and disposable restore not yet available; never remove existing volumes or regenerate the master key.
+
+
+### T04.2B.1 encrypted staging capture — experimental, not owner-run yet
+(superseded capture CLI; see current DR runbook) requires an existing private backup directory outside repo/secrets, native age CLI and local Docker. Recipient is public; do not pass identity or Vault master key. The script does not stop or restart containers; clean exclusive maintenance is a prerequisite. It refuses running writers and other DB sessions. Output only contains encrypted payloads, encrypted manifest and completion marker. Do not run against existing owner data until disposable integration passes. Never use incomplete output or activate worker in a restore. See [T04.2 plan](../../docs/implementation/T04-BACKUP-RESTORE.md).
+
+
+### T04.2C.1 recovery input verification
+Record SHA-256 of `manifest.json.age` in a separately trusted access-controlled inventory at backup time (e.g. PowerShell Get-FileHash -Algorithm SHA256); do not trust a hash provided with a received bundle. Recovery requires that pin, the expected source commit/schema and offline native age identity in separate private custody. `backup-verify.mjs` verifies an encrypted snapshot and strict USTAR without writing plaintext; not a restore command yet. Never start worker/poller in recovery.
+
+### T04.2C.2 disposable restore (experimental until CI acceptance)
+(superseded restore CLI; see current DR runbook) verifies all data before creating a fresh random recovery namespace. Requires private external workspace, separately trusted inventory pin and exact local captured PostgreSQL image. It never uses source Compose; no public port, network none, Studio roles NOLOGIN, no Worker/Telegram/API. The returned PostgreSQL container is quarantined for inspection; never attach app or enable roles. Failed targets are isolated/stopped where possible and retained, never overwrite source. No existing volume deletion. Windows ACL/owner drill pending; do not run against owner data yet.
+
+### T04.2E owner disposable drill
+See [DR runbook](../../docs/implementation/T04-DISASTER-RECOVERY-RUNBOOK.md) and [CI evidence](../../docs/implementation/evidence/T04/backup-restore-ci.md). Explicit local drill uses synthetic data in new source and recovery namespaces; it requires existing local postgres:18, age, Node 26 and local Docker. It does not pull or remove volumes in owner mode, and stops only its own containers. Do not run until final CI and owner preflight. Existing studio-t04 remains untouched. No app resume or cutover.
+
+### T04.2F review
+Linux backup/recovery workspace requires operator ownership and no group/other permissions. Capture validates strict USTAR/PGDMP before COMPLETE. Recovery validates both passes and uses an isolated non-superuser temporary import role (removed before acceptance). Owner Windows smoke 9/10, symlink fixture EPERM; full Windows drill optional for Linux deployment. Review gates remain open.

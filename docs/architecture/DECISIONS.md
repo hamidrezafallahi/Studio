@@ -73,3 +73,16 @@ T04-D01–D08 are proposed deployment decisions, not accepted implementation or 
 
 ## T05.2A — site-owned capabilities (2026-12-11)
 ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
+
+
+## T04.2 — backup/restore (2026-12-11)
+Proposed T04-D08 refinement: cold quiesced logical PostgreSQL + assets backup, authenticated encrypted data bundle, separately held Vault key and credentials, isolated restore with worker disabled and reconciliation before resume. Inner manifest v1 implemented as first slice; not proof of operational backup. Reject live overwrite, uncoordinated online snapshots and automatic replay. No schema migration. See [T04.2](../implementation/T04-BACKUP-RESTORE.md).
+
+
+T04-D08 proposed refinement (T04.2B.1): use native age X25519 recipient encryption with streamed payloads; encrypted manifest/provenance, completion marker, independent offline identity, no plaintext host dump. Guard local quiesced staging only; require externally exclusive maintenance. Public recipient does not authenticate sender; production storage/inventory and key escrow remain gates. No SQL or deployment service changes.
+
+
+## T04.2G — reviewed recovery security boundaries (2026-12-11)
+- Linux-only operations, schema 0007 explicit reference contract; later migrations require review. Transaction-held SHARE/advisory locks + exported snapshot + two archive scans protect capture under exclusive operator maintenance, not hostile administrator/direct filesystem writer.
+- Approved recipient fingerprint + independently authenticated inventory canonical SHA and key-custody ID; no age sender-authentication claim. Private stable descriptors, bounded encrypted snapshots, no extra plaintext key file.
+- Restore structural verification compares locally reviewed migrations/ACL/RLS/roles and every supported asset reference against extracted bytes. Durable quarantine journal, stop-only incident recovery, no resume/cutover. Original Vault key verification, external action reconciliation and real data Linux acceptance remain separate owner gates. No T05 or production changes.
