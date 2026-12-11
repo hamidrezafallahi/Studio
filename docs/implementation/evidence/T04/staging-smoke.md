@@ -22,3 +22,6 @@ Commands (prefix `docker compose -f infra/docker/compose.yml`):
 - `exec api ffprobe -v error -show_entries stream=codec_name,width,height -of json /tmp/studio-t04-smoke.mp4`
 
 Not verified: owner-login persistence, full brand creation, asset and vault persistence, actual Studio render, worker heartbeat/processing, native Linux host, backup/restore, production/HTTPS/CI. No external publication. Remediation adds chromium-sandbox explicitly; not yet tested. No sandbox bypass. See https://packages.debian.org/bookworm/chromium-sandbox .
+
+### T04.1 — npm timeout and BuildKit caching (2026-12-11)
+Owner's rebuild at e5871ab failed in `pnpm install --prod --frozen-lockfile`: registry.npmjs.org tarball fetches for embedded-postgres/linux-x64, next, next/swc-linux-x64-gnu timed out (error 23; 251.9s); concurrent apt stage fetched 276 MB then was canceled. Subsequent up reused old runtime image; Chromium still failed, so sandbox fix was not actually tested. Dockerfile now copies workspace manifests/lockfile before dependency installs, uses a scoped locked BuildKit pnpm cache, explicit project-local virtual store/copy import, Docker-only 300s fetch timeout/4 retries/concurrency 4, apt retries. No registry change, TLS disable, lockfile or T03 changes. Initial cache population and retest pending. Do not recreate containers after failed build.

@@ -435,3 +435,10 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **نتیجه:** partial / failed Chromium gate; no master change. No full brand creation, owner-login persistence, actual Studio render, Vault/asset persistence or production Linux host verified.
 - **شواهد:** docs/implementation/evidence/T04/staging-smoke.md; official Debian package https://packages.debian.org/bookworm/chromium-sandbox .
 - **بعدی:** rebuild runtime, recreate API/worker preserving volumes, retry headless with sandbox intact; if namespace failure, investigate restricted OCI/host policy, not broad privilege grants. Then actual app render/Vault/asset tests.
+
+### 2026-12-11 — owner / ChatGPT GitHub connector — T04.1 rebuild reliability
+- Evidence: owner's `docker buildx history logs` showed registry.npmjs.org package download timeout (error 23) at 251.9s; apt stage canceled. Old runtime reused after failed build, so Chromium sandbox fix untested.
+- Files: Dockerfile, infra/docker/README.md, T04 plan, PROGRESS, WORK-REPORT, staging smoke evidence.
+- Change: manifest-only dependency layer, scoped locked cache, project-local virtual store and copy import, 300s timeout, four retries, concurrency four, apt retries. Existing frozen lockfile/security policy untouched. Reference: https://pnpm.io/docker and https://pnpm.io/settings .
+- Result: partial / untested remediation; no Docker available in connector session; owner retest required. No provider changes, publication or spend.
+- Next: build runtime successfully, then recreate api/worker and test Chromium without disabling sandbox. If npm still fails, investigate network rather than weakening TLS or supply-chain policy.
