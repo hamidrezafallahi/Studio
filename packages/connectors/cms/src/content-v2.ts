@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { ConnectionHealth, ConnectorContext, ConnectorManifest, ConnectorPort,
   ConnectorResult, DiscoveredCapability, ErrorCode, PublishInput, OperationQuery } from '@studio/contracts';
@@ -6,6 +5,8 @@ import { StudioError } from '@studio/contracts';
 import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
 import type { CmsConnectorOptions } from './index.ts';
 import { pinnedHttps } from './v2-transport.ts';
+import { readArticleAuthority, articleOperationKey, type ArticleAuthority } from './approval.ts';
+import type { ArticlePublishBinding } from '@studio/contracts';
 
 export const CONTENT_PROTOCOL = 'content-article-v2';
 const SCOPES = ['articles.read', 'articles.draft.write'] as const;
@@ -26,8 +27,9 @@ function result(status: ConnectorResult['status'], error_code: ErrorCode | null 
 const unknown = () => result('unknown', 'UNKNOWN_OUTCOME');
 const failed = (code: ErrorCode) => result('failed', code);
 
-interface Site { origin: string; clientId: string }
-interface Probe { site: Site; label: string; draftConfigured: boolean; scopes: string[] }
+interface Site { origin: string; clientId: string; authority: ArticleAuthority | null }
+interface Probe { site: Site; label: string; draftConfigured: boolean; publishConfigured: boolean; scopes: string[] }
+const scopesFor = (site: Site): string[] => site.authority ? [...SCOPES, 'articles.publish'] : [...SCOPES];
 
 function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions): Site {
   const config = ctx.connection.config;
@@ -42,7 +44,7 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions): Site {
   if (isTestOnlyHostname(url.hostname) && !options.fetch) return failValidation();
   const allowed = options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
   if (!allowed.includes(url.origin)) return failValidation();
-  return { origin: url.origin, clientId: config['client_id'] };
+  return { origin: url.origin, clientId: config['client_id'], authority: readArticleAuthority(ctx.connection.id, url.origin, config['client_id']) };
 }
 
 class RemoteFailure extends Error {
@@ -124,7 +126,7 @@ function draftBody(input: PublishInput): Row {
 
 function draftKey(ctx: ConnectorContext, raw: string): string {
   if (typeof raw !== 'string' || raw.length < 8 || raw.length > 128) return failValidation();
-  return 'draft-' + createHash('sha256').update(JSON.stringify([ctx.connection.id, raw])).digest('hex');
+  return articleOperationKey(ctx.connection.id, raw, 'draft');
 }
 
 function draftReceipt(row: Row, site: Site, key: string, expected?: Row): ConnectorResult {
@@ -139,6 +141,23 @@ function draftReceipt(row: Row, site: Site, key: string, expected?: Row): Connec
   // This is a draft receipt, not a publication receipt. No public URL.
   return result('succeeded', null, { external_id: row['id'],
     cost_actual: { amount_minor: 0, currency: 'IRR' }, evidence_ref: 'cms://content-article-v2/draft/' + row['id'] });
+}
+
+function publishedReceipt(row: Row, site: Site, draft: string, key: string, expected: Row): ConnectorResult {
+  if (!site.authority || row['protocol'] !== CONTENT_PROTOCOL || row['status'] !== 'published' ||
+      row['client_id'] !== site.clientId || row['draft_key'] !== draft || row['publish_key'] !== key ||
+      typeof row['id'] !== 'string' || !/^[1-9][0-9]{0,9}$/.test(row['id']) ||
+      !hash(row['snapshot_hash']) || !identifier(row['external_approval_id']) ||
+      typeof row['published_at'] !== 'string' || !Number.isFinite(Date.parse(row['published_at'])) ||
+      typeof row['url'] !== 'string' || row['url'].length > 2048 ||
+      Object.entries(expected).some(([k, value]) => row[k] !== value)) return unknown();
+  try {
+    const url = assertPublicHttpsUrl(row['url']);
+    if (url.origin !== site.authority.public_origin || url.search || url.hash ||
+        !/^\/fa\/blog\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(url.pathname)) return unknown();
+  } catch { return unknown(); }
+  return result('succeeded', null, { external_id: row['id'], external_url: row['url'],
+    cost_actual: { amount_minor: 0, currency: 'IRR' }, evidence_ref: 'cms://content-article-v2/published/' + row['id'] });
 }
 
 export function createContentV2(manifest: ConnectorManifest, options: CmsConnectorOptions): ConnectorPort {
@@ -171,7 +190,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
     const response = await wire(ctx, site, '/api/service-identity/token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'client_credentials', client_id: site.clientId,
-        client_secret: secret, scope: SCOPES.join(' ') }).toString(),
+        client_secret: secret, scope: scopesFor(site).join(' ') }).toString(),
     }, false, true);
     if (typeof response['access_token'] !== 'string' || !response['access_token'] ||
         response['access_token'].length > 32768 || /[\s\x00-\x1f\x7f]/.test(response['access_token']) ||
@@ -187,18 +206,22 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
   }
 
   async function probe(ctx: ConnectorContext, site: Site, access: string): Promise<Probe> {
+    const requiredScopes = scopesFor(site);
     const me = await get(ctx, site, '/api/service-identity/me', access);
     if (me['client_id'] !== site.clientId || me['audience'] !== 'luca-content-api' ||
-        !Array.isArray(me['scopes']) || !SCOPES.every(s => (me['scopes'] as unknown[]).includes(s)) ||
-        (me['scopes'] as unknown[]).some(s => !SCOPES.includes(s as typeof SCOPES[number])))
+        !Array.isArray(me['scopes']) || !requiredScopes.every(s => (me['scopes'] as unknown[]).includes(s)) ||
+        (me['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))))
       throw new RemoteFailure('AUTH_EXPIRED');
     const health = await get(ctx, site, '/api/content/v2/health', access);
     if (health['ok'] !== true || health['protocol'] !== CONTENT_PROTOCOL ||
-        !Array.isArray(health['scopes']) || !SCOPES.every(s => (health['scopes'] as unknown[]).includes(s)) ||
-        health['media_supported'] !== false || health['approval_mode'] !== 'site_admin')
+        !Array.isArray(health['scopes']) || !requiredScopes.every(s => (health['scopes'] as unknown[]).includes(s)) ||
+        health['media_supported'] !== false || !['site_admin', 'signed_v1'].includes(String(health['approval_mode'])))
       throw new RemoteFailure('VALIDATION_FAILED');
     return { site, label: typeof health['site_label'] === 'string' ? health['site_label'].slice(0,200) : new URL(site.origin).hostname,
-      draftConfigured: health['draft_configured'] === true, scopes: [...SCOPES] };
+      draftConfigured: health['draft_configured'] === true,
+      publishConfigured: site.authority !== null && health['approval_mode'] === 'signed_v1' &&
+        health['approval_key_id'] === site.authority.key_id && health['publish_enabled'] === true && health['draft_configured'] === true,
+      scopes: requiredScopes };
   }
 
   async function inspect(ctx: ConnectorContext): Promise<Probe> {
@@ -226,7 +249,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
       return manifest.capabilities.map(c => {
         const read = c.action === 'site_inspect' && p !== null;
         return { action: c.action, status: read ? 'verified' : c.action === 'article_export' ? 'manual_only' : 'needs_access',
-          reason_code: read ? 'READ_PROBE_SUCCEEDED' : c.action === 'article_publish' ? 'DELEGATED_APPROVAL_NOT_READY'
+          reason_code: read ? 'READ_PROBE_SUCCEEDED' : c.action === 'article_publish' ? (p?.publishConfigured ? 'FIRST_LIVE_AUTHORIZED' : 'DELEGATED_APPROVAL_NOT_READY')
             : c.action === 'draft_write' ? (p?.draftConfigured ? 'DRAFT_INTENT_NOT_WIRED' : 'DRAFT_NOT_CONFIGURED')
             : c.reason_code,
           limits: {}, scopes: p?.scopes ?? [], evidence_url: null,
@@ -238,9 +261,9 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         : { ok: true, provider_media_ids: [], items: [], error_code: null };
     },
     async publish(ctx, input) {
-      // Only a draft_write action is supported by this transport. It is not yet exposed
-      // by the worker/guard. No article_publish, admin approval, or publish-on-create.
-      if (input.action !== 'draft_write') return failed('UNSUPPORTED_CAPABILITY');
+      const wantsPublish = input.action === 'article_publish';
+      if (input.action !== 'draft_write' && !wantsPublish) return failed('UNSUPPORTED_CAPABILITY');
+      if (wantsPublish && !ctx.authorizeArticlePublish) return failed('UNSUPPORTED_CAPABILITY');
       try {
         const site = readConfig(ctx, options);
         if (input.target.channel !== 'website' || input.target.format !== 'article' ||
@@ -248,24 +271,52 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         const body = draftBody(input), key = draftKey(ctx, input.idempotency_key);
         const access = await token(ctx, site);
         const p = await probe(ctx, site, access);
-        if (!p.draftConfigured) return failed('POLICY_DENIED');
+        if (!p.draftConfigured || (wantsPublish && !p.publishConfigured)) return failed('POLICY_DENIED');
         const row = await wire(ctx, site, '/api/content/v2/articles', { method: 'POST',
           headers: { accept: 'application/json', authorization: 'Bearer ' + access,
             'content-type': 'application/json', 'idempotency-key': key },
           body: JSON.stringify(body) }, true);
-        return draftReceipt(row, site, key, body);
+        const draft = draftReceipt(row, site, key, body);
+        if (!wantsPublish || draft.status !== 'succeeded') return draft;
+        if (!site.authority || !draft.external_id || typeof row['draft_version'] !== 'string' ||
+            !/^\d{1,20}$/.test(row['draft_version'])) return unknown();
+        const publishKey = articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish');
+        const binding: ArticlePublishBinding = {
+          origin: site.origin, client_id: site.clientId, article_id: draft.external_id,
+          content_id: input.content.content_id, revision: input.content.revision, intent_id: input.intent_id,
+          content_hash: input.content.hash, snapshot_hash: String(row['snapshot_hash']), draft_key: key,
+          publish_key: publishKey, draft_version: row['draft_version'], key_id: site.authority.key_id,
+        };
+        const approval = await ctx.authorizeArticlePublish!(binding);
+        if (!approval) return failed('POLICY_DENIED');
+        const published = await wire(ctx, site, '/api/content/v2/articles/' + binding.article_id + '/publish', {
+          method: 'POST', headers: { accept: 'application/json', authorization: 'Bearer ' + access,
+            'content-type': 'application/json', 'idempotency-key': publishKey },
+          body: JSON.stringify({ client_id: binding.client_id, revision: binding.revision,
+            intent_id: binding.intent_id, content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash, approval }),
+        }, true);
+        return publishedReceipt(published, site, key, publishKey, {
+          id: binding.article_id, content_id: binding.content_id, revision: binding.revision,
+          intent_id: binding.intent_id, content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash,
+          draft_version: binding.draft_version, external_approval_id: approval.approval_id,
+        });
       } catch (error) { return mapFailure(error); }
     },
     async getOperationStatus(ctx, input: OperationQuery) {
-      if (input.action !== 'draft_write') return failed('UNSUPPORTED_CAPABILITY');
+      const wantsPublish = input.action === 'article_publish';
+      if (input.action !== 'draft_write' && !wantsPublish) return failed('UNSUPPORTED_CAPABILITY');
+      if (wantsPublish && !ctx.articleOperation) return failed('UNSUPPORTED_CAPABILITY');
       try {
         const site = readConfig(ctx, options);
         if (!input.idempotency_key) return failed('VALIDATION_FAILED');
         const key = draftKey(ctx, input.idempotency_key);
         const access = await token(ctx, site);
         await probe(ctx, site, access);
-        const row = await get(ctx, site, '/api/content/v2/operations/' + key, access);
-        const receipt = draftReceipt(row, site, key);
+        const operationKey = wantsPublish ? articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish') : key;
+        const row = await get(ctx, site, '/api/content/v2/operations/' + operationKey, access);
+        const receipt = wantsPublish
+          ? publishedReceipt(row, site, key, operationKey, { ...ctx.articleOperation })
+          : draftReceipt(row, site, key);
         return input.external_id && receipt.external_id !== input.external_id ? unknown() : receipt;
       } catch (error) {
         // A 404 may race an in-flight commit. Never turn it into a blind resend.

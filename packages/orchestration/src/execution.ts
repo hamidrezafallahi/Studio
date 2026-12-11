@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
+import { CONTENT_PROTOCOL, readArticleAuthority, articleOperationKey, signArticleApproval } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
   StudioError,
   isStudioError,
   type ActionState,
+  type ArticlePublishBinding,
   type ApprovalView,
   type CompleteManualTaskBody,
   type ConnectorResult,
@@ -26,6 +28,8 @@ import {
 } from '@studio/contracts';
 import {
   assetRepo,
+  brandRepo,
+  identityRepo,
   connectionRepo,
   contentRepo,
   executionRepo,
@@ -237,6 +241,59 @@ export function createExecutionService(
     await connections.refreshCapabilities(call, connection.id);
   }
 
+  function isContentV2(row: ConnectionRow): boolean {
+    return row.provider === 'cms' && row.config['protocol'] === CONTENT_PROTOCOL;
+  }
+
+  function contentAuthority(row: ConnectionRow) {
+    if (!isContentV2(row) || typeof row.config['base_url'] !== 'string' || typeof row.config['client_id'] !== 'string') return null;
+    try { return readArticleAuthority(row.id, new URL(row.config['base_url']).origin, row.config['client_id']); }
+    catch { return null; }
+  }
+
+  function destinationBinding(row: ConnectionRow): string | null {
+    const authority = contentAuthority(row);
+    return authority ? hashObject({ id: row.id, origin: authority.origin, client_id: authority.client_id,
+      public_origin: authority.public_origin, key_id: authority.key_id, secret_ref: row.secret_ref }) : null;
+  }
+
+  function articleOperation(intent: IntentRow) {
+    return { intent_id: intent.id, content_id: intent.content_id, revision: intent.content_revision, content_hash: intent.payload_hash };
+  }
+
+  async function authorizeArticle(call: BrandCall, original: IntentRow, binding: ArticlePublishBinding) {
+    // Re-read inside tenant scope AFTER the remote draft and immediately before signature.
+    return deps.db.tenant(scopeOf(call), async tx => {
+      const intent = await executionRepo.getIntent(tx, original.id, true);
+      if (!intent || intent.state !== 'executing' || intent.is_sample || intent.action_type !== 'article_publish' ||
+          intent.channel !== 'website' || intent.format !== 'article' || intent.version !== original.version) return null;
+      const connection = await connectionRepo.getConnection(tx, intent.connection_id);
+      if (!connection || connection.status !== 'active' || !isContentV2(connection)) return null;
+      const authority = contentAuthority(connection), target = destinationBinding(connection);
+      if (!authority || !target || intent.target['content_authority_binding'] !== target ||
+          binding.origin !== authority.origin || binding.client_id !== authority.client_id || binding.key_id !== authority.key_id ||
+          binding.draft_key !== articleOperationKey(connection.id, intent.provider_key, 'draft') ||
+          binding.publish_key !== articleOperationKey(connection.id, intent.provider_key, 'publish') ||
+          binding.intent_id !== intent.id || binding.content_id !== intent.content_id ||
+          binding.revision !== intent.content_revision || binding.content_hash !== intent.payload_hash) return null;
+      const brand = await brands.load(tx, call.brand_id);
+      const now = deps.now(), current = await currentHash(tx, intent.content_id);
+      if (brand.row.status !== 'active' || brand.policy.authority.paused || now >= intent.expires_at || now < intent.scheduled_at_utc ||
+          current.hash !== intent.payload_hash || current.revision !== intent.content_revision ||
+          !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
+      const decision = policyFor(brand, intent, SYSTEM_ACTOR);
+      if (decision.decision !== 'allow' && decision.decision !== 'needs_approval') return null;
+      const approval = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id)?.[0];
+      if (!approval || approval.decision !== 'approved' || approval.payload_hash !== intent.payload_hash ||
+          approval.policy_revision !== brand.policy.revision || approval.approved_at > now || approval.expires_at <= now) return null;
+      const workspaceRole = await identityRepo.findMembership(tx, intent.workspace_id, approval.approver_id);
+      if (!workspaceRole) return null;
+      const role = workspaceRole === 'owner' ? workspaceRole : await brandRepo.findBrandMembership(tx, intent.brand_id, approval.approver_id);
+      if (role !== 'owner' && role !== 'reviewer') return null;
+      return signArticleApproval(authority, binding, approval, now);
+    });
+  }
+
   function policyFor(
     brand: LoadedBrandState,
     intent: Pick<IntentRow, 'action_type' | 'channel' | 'scheduled_at_utc'> & { estimated_cost: Money },
@@ -418,6 +475,10 @@ export function createExecutionService(
         estimated_cost: estimated,
       };
       const capability = await capabilityUsable(tx, connection, actionType);
+      const v2 = isContentV2(connection);
+      const binding = v2 ? destinationBinding(connection) : null;
+      if (v2 && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample))
+        throw new StudioError('VALIDATION_FAILED');
 
       let state: ActionState;
       let reason: string;
@@ -426,7 +487,7 @@ export function createExecutionService(
         decision = policyFor(brand, draft, call.actor);
         return { kind: 'denied' as const, decision };
       }
-      if (!capability.usable) {
+      if (!capability.usable || (v2 && !binding)) {
         // مسیر دستی معتبر است (ADR-007)؛ مالک خودش منتشر می‌کند، پس draft_only مانع آن نیست.
         state = 'manual_required';
         reason = 'CAPABILITY_MANUAL';
@@ -435,7 +496,7 @@ export function createExecutionService(
         if (decision.decision === 'deny') return { kind: 'denied' as const, decision };
         reason = decision.reason;
         state =
-          decision.decision === 'allow'
+          decision.decision === 'allow' && !v2
             ? 'authorized'
             : decision.decision === 'needs_funds'
               ? 'awaiting_funds'
@@ -462,6 +523,7 @@ export function createExecutionService(
             format: item.format,
             destination_id: connection.external_account_id ?? connection.id,
             timezone: brand.profile.timezone,
+            ...(binding ? { content_authority_binding: binding } : {}),
           },
           payload_ref: `content://${contentId}/revisions/${current.revision}`,
           payload_hash: current.hash,
@@ -625,7 +687,7 @@ export function createExecutionService(
       }
       const now = deps.now();
       // زمان تازه یعنی تغییر تقویم؛ تأیید قبلی دوباره استفاده نمی‌شود مگر سیاست اجازهٔ خودکار بدهد.
-      const target: ActionState = decision.decision === 'allow' ? 'authorized' : 'awaiting_approval';
+      const target: ActionState = decision.decision === 'allow' && !intent.target['content_authority_binding'] ? 'authorized' : 'awaiting_approval';
       try {
         intent = await transition(tx, intent, target, { last_error: null, policy_reason: decision.reason });
       } catch (error) {
@@ -922,7 +984,8 @@ export function createExecutionService(
 
     let status: ConnectorResult;
     try {
-      status = await connections.guardedPort(connection).getOperationStatus(connections.connectorContext(connection, call.trace_id), {
+      status = await connections.guardedPort(connection).getOperationStatus({ ...connections.connectorContext(connection, call.trace_id),
+        ...(isContentV2(connection) ? { articleOperation: articleOperation(intent) } : {}) }, {
         action: intent.action_type,
         idempotency_key: intent.provider_key,
         external_id: intent.result?.external_id ?? undefined,
@@ -1052,6 +1115,23 @@ export function createExecutionService(
       }
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection) return { kind: 'done', outcome: { status: 'cancelled', outcome: 'missing_connection' } };
+      if (isContentV2(connection)) {
+        const binding = destinationBinding(connection);
+        if (!binding || intent.target['content_authority_binding'] !== binding || intent.is_sample ||
+            current.revision !== intent.content_revision) {
+          const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
+          await transition(tx, base, 'denied', { policy_reason: 'REVISION_CHANGED',
+            last_error: { code: 'STALE_REVISION', message_fa: 'مقصد یا نسخه تغییر کرده است؛ قصد تازه بسازید.' } });
+          await releaseContent(tx, intent.content_id);
+          return { kind: 'done', outcome: { status: 'cancelled', outcome: 'stale_destination' } };
+        }
+        const approvals = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id);
+        if (!hasValidApproval(approvals, intent) || approvals?.[0]?.policy_revision !== brand.policy.revision) {
+          await transition(tx, intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent, 'awaiting_approval',
+            { policy_revision: brand.policy.revision });
+          return { kind: 'done', outcome: { status: 'cancelled', outcome: 'needs_approval' } };
+        }
+      }
       const capability = await capabilityUsable(tx, connection, intent.action_type);
       if (!capability.usable) {
         const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
@@ -1103,7 +1183,8 @@ export function createExecutionService(
     let result: ConnectorResult;
     try {
       const media = await mediaForIntent(call, intent, connection);
-      result = await connections.guardedPort(connection).publish(connections.connectorContext(connection, call.trace_id), {
+      result = await connections.guardedPort(connection).publish({ ...connections.connectorContext(connection, call.trace_id),
+        ...(isContentV2(connection) ? { authorizeArticlePublish: (binding: ArticlePublishBinding) => authorizeArticle(call, intent, binding) } : {}) }, {
         action: intent.action_type,
         intent_id: intent.id,
         idempotency_key: intent.provider_key,

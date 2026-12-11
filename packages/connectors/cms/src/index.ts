@@ -13,6 +13,7 @@ import type {
 import { StudioError } from '@studio/contracts';
 import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
+export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, type ArticleAuthority } from './approval.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';
 
 /**
