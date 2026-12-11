@@ -118,7 +118,13 @@ public sealed class StudioCrossRuntimeTests
         builder.Services.AddScoped<IArticleIntegrationStore, ArticleIntegrationStore>();
         builder.Services.AddScoped<IBlogContentQualityService>(sp =>
             new BlogContentQualityService(new BlogRepository(sp.GetRequiredService<AppDbContext>())));
-        builder.Services.AddMediatR(o => o.RegisterServicesFromAssemblyContaining<ArticleCapabilityHandler>());
+        // The fixture hosts the real workload, not unrelated commerce handlers.
+        // Keep DI validation enabled; restrict registration to the actual handler under test.
+        builder.Services.AddMediatR(o =>
+        {
+            o.TypeEvaluator = type => type == typeof(ArticleCapabilityHandler);
+            o.RegisterServicesFromAssemblyContaining<ArticleCapabilityHandler>();
+        });
         Assert.True(builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment));
         Assert.True(AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment));
         await using var app = builder.Build();
