@@ -142,3 +142,5 @@ Preserve primary capture error with uncertainty, durable stop intent, sticky unc
 
 ### T04.2G-R1 — additional targeted verification
 Persist pending failure cleanup before stop, preserve explicit transient journal error, wait for tagged PostgreSQL backend termination, separate actual Stop timeout/nonzero child from daemon response, real synthetic Docker exec cancellation regression. Prior R1.1 CI 48824321318 failed capture error diagnostic (not weakened gate); fixed in f0d5f4c. R1.2 focused 41/41 in run 48824686289; final CI pending. No new unrelated scope.
+
+- T04.2G-R1 code remediation and targeted CI verified at 6780ac7 (48825153469, 45/45, 0 failed/skipped). RR-01/02/03 implemented; Final Independent Security Re-review OPEN. Existing operational gates unchanged; v2 envelope/inventory/marker mandatory; uncertain daemon outcomes require manual handling. PR #5 Draft, no merge. Stop before T04.3. See DR Runbook and CI Evidence.
