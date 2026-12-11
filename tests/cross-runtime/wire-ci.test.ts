@@ -78,7 +78,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     });
     req.on('error', reject); req.end(body);
   });
-  const post = (url: string, body: string, headers: HeadersInit) =>
+  const post = (url: string, body: string, headers: Record<string, string>) =>
     tls(url, { method: 'POST', body, headers, redirect: 'error' });
   const token = (client: string, scopes: string, target?: string) =>
     post(issuer + 'token', new URLSearchParams({ grant_type: 'client_credentials', client_id: client,
