@@ -526,3 +526,12 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial / in_progress. Same PR #5, same branch; no app/network/signing/T05 changes. Synthetic SQL fixture and real Vault/AssetStore classes, no owner key or actual publication.
 - **مانع:** D CI, DR runbook, independent security review, owner-side Windows/native drill, off-host inventory/key custody/retention, reconciliation before future cutover.
 - **بعدی:** validate D, fix any failure, write runbook and report acceptance limits.
+
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2E
+- **هدف:** DR runbook, explicit non-destructive owner synthetic drill, evidence and PG volume guard.
+- **فایل‌ها:** `backup-capture.integration.mjs`, `backup-studio-fixture.integration.mjs`, `backup-staging.mjs`, `T04-DISASTER-RECOVERY-RUNBOOK.md`, `evidence/T04/backup-restore-ci.md`, shared docs.
+- **آزمون:** D CI 48806077294 success at 61c4264: logs 14+1 pass, 0 fail/skip, integration 34.549s. E CI pending; no owner commands executed.
+- **نتیجه:** partial / in_progress; branch infra/t04.2-backup-restore, PR #5 draft. Commit is revision containing this entry. No master/production/T05 writes.
+- **مانع:** final CI, owner-side Windows/native drill and evidence, independent security review, inventory/retention/key custody; real data restore and cutover are separate authorization gates.
+- **بعدی:** validate E CI, then owner preflight step-by-step. No merge or deploy.

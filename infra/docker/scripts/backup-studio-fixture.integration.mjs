@@ -1,4 +1,4 @@
-// Synthetic full-schema recovery fixture, imported only by disposable CI.
+// Synthetic full-schema recovery fixture, imported only by disposable CI/owner drill.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -15,7 +15,7 @@ function sql(docker,pg,input,db='studio'){
   docker(['exec','-i','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-v','ON_ERROR_STOP=1'],{input});
 }
 export async function seedStudio({docker,query,pg,root,mount}){
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.ok(process.env.STUDIO_T04_DISPOSABLE_DRILL==='1'||(process.env.GITHUB_ACTIONS==='true'&&process.env.CI==='true'));
   query(pg,'CREATE ROLE studio_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION; CREATE ROLE studio_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;','postgres');
   query(pg,"CREATE DATABASE studio OWNER studio_migrator TEMPLATE template0 ENCODING 'UTF8'",'postgres');
   query(pg,'REVOKE ALL ON DATABASE studio FROM PUBLIC; GRANT CONNECT ON DATABASE studio TO studio_app;','postgres');

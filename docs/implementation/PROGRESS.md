@@ -104,3 +104,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 ### T04.2D — 2026-12-11
 - C.2 restore CI passed [48805405452](https://github.com/hamidrezafallahi/Studio/actions/runs/48805405452) at 59520cb. D real migrations, DB-backed Vault/asset and recovered job/Telegram quarantine tests added; CI pending. No real credentials or publishing.
+
+
+### T04.2E — 2026-12-11
+- D [48806077294](https://github.com/hamidrezafallahi/Studio/actions/runs/48806077294) passed at 61c4264: 15/15 tests, 0 failed/skipped (full real PG18 schema + Vault/asset/quarantine). E runbook and explicit owner disposable drill added; final CI pending. Owner Windows drill, independent review, retention/key custody and off-host gates pending; T04.2 remains in_progress.

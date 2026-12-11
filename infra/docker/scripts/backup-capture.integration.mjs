@@ -1,4 +1,4 @@
-// Real Docker/PG18 capture test. Only run on a disposable GitHub runner.
+// Real Docker/PG18 capture/restore test. CI or explicit owner synthetic drill only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -12,23 +12,36 @@ import { verifyManifest } from './backup-manifest.mjs';
 import { restoreDisposable } from './backup-restore-disposable.mjs';
 import { seedStudio, verifyStudio } from './backup-studio-fixture.integration.mjs';
 
-const docker = (args, options={}) => execFileSync('docker',args,{stdio:['pipe','pipe','pipe'],timeout:120000,...options});
+const docker = (args, options={}) => execFileSync('docker',
+  ['create','run'].includes(args[0])&&!args.includes('--pull=never')?[args[0],'--pull=never',...args.slice(1)]:args,
+  {stdio:['pipe','pipe','pipe'],timeout:120000,...options});
 const query = (pg, sql, db='studio') => docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'}).trim();
 
 test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated restore/job safety',{timeout:360000},async t=>{
-  assert.equal(process.env.GITHUB_ACTIONS,'true','disposable GitHub Actions runner required');
-  assert.equal(process.env.CI,'true');
+  const ownerDrill=process.env.STUDIO_T04_DISPOSABLE_DRILL==='1';
+  const ci=!ownerDrill&&process.env.GITHUB_ACTIONS==='true'&&process.env.CI==='true';
+  assert.ok(ownerDrill||ci,'explicit owner disposable drill or GitHub Actions required');
+  assert.ok(!process.env.DOCKER_HOST&&!process.env.DOCKER_CONTEXT,'Docker endpoint overrides are forbidden');
+  const endpoint=JSON.parse(docker(['context','inspect','--format','{{json .Endpoints.docker.Host}}'],{encoding:'utf8'}));
+  assert.match(endpoint,/^(?:unix:\/\/|npipe:\/\/)/,'local Docker required');
   const project='studio-t04-backup-test-'+randomBytes(6).toString('hex');
   const volume=project+'_assets';
+  const pgVolume=project+'_pgdata';
   const pg=project+'-postgres';
   const root=await mkdtemp(join(tmpdir(),'studio-capture-ci-'));
   const out=join(root,'backup'); await mkdir(out);
   const identity=join(root,'identity');
   const owned=[];
-  let volumeOwned=false;
+  const ownedVolumes=[];
   t.after(async()=>{
-    for(const name of owned.reverse()) { try { docker(['rm','-f',name]); } catch {} }
-    if(volumeOwned) { try { docker(['volume','rm',volume]); } catch {} }
+    for(const name of owned.reverse()){
+      try{
+        const owner=docker(['inspect','--format','{{index .Config.Labels "com.docker.compose.project"}}',name],{encoding:'utf8'}).trim();
+        if(owner===project)docker(ci?['rm','-f',name]:['stop','--time','20',name]);
+      }catch{}
+    }
+    if(ci)for(const v of ownedVolumes){try{docker(['volume','rm',v]);}catch{}}
+    if(ownerDrill)console.log('Synthetic source namespace retained (no volume deletion): '+project);
     await rm(root,{recursive:true,force:true});
   });
   const label=['--label','com.docker.compose.project='+project];
@@ -36,10 +49,18 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     docker(['create','--name',name,...label,...args]);
     owned.push(name);
   };
-  docker(['pull','postgres:18']);
-  docker(['volume','create',...label,volume]); volumeOwned=true;
+  if(ci)docker(['pull','postgres:18']);
+  else docker(['image','inspect','postgres:18']); // never pull during owner drill
+  const existingVolumes=docker(['volume','ls','--format','{{.Name}}'],{encoding:'utf8'}).split(/\s+/);
+  const existingNames=docker(['ps','-a','--format','{{.Names}}'],{encoding:'utf8'}).split(/\s+/);
+  assert.ok(!existingVolumes.includes(volume)&&!existingVolumes.includes(pgVolume));
+  assert.ok(!existingNames.some(n=>n.startsWith(project+'-')));
+  for(const v of [volume,pgVolume]){
+    docker(['volume','create',...label,v]);ownedVolumes.push(v);
+  }
   const mount=['--mount','type=volume,source='+volume+',target=/var/lib/studio/assets'];
   create(pg,['--label','com.docker.compose.service=postgres','--network','none',
+    '--mount','type=volume,source='+pgVolume+',target=/var/lib/postgresql',
     '-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18']);
   docker(['start',pg]);
   for(let i=0;i<60;i++){
@@ -86,7 +107,9 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   await assert.rejects(backupStaging(options));
   assert.deepEqual(await readdir(out),[]);
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','rm /var/lib/studio/assets/link']);
+  const captureStarted=Date.now();
   const dir=await backupStaging(options);
+  console.log('Synthetic capture ms: '+(Date.now()-captureStarted));
   const decrypt=name=>execFileSync('age',['-d','-i',identity,join(dir,name+'.age')],{maxBuffer:16*1024*1024});
   const envelope=JSON.parse(decrypt('manifest.json'));
   assert.equal(envelope.manifest.metadata.schema_version,'0007');
@@ -105,10 +128,16 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   // Restore verified data into a completely different, network-none namespace.
   const workspaceRoot=join(root,'restore-work'); await mkdir(workspaceRoot);
   const manifestSha256=createHash('sha256').update(await readFile(join(dir,'manifest.json.age'))).digest('hex');
+  const restoreStarted=Date.now();
   const restored=await restoreDisposable({bundle:dir,identity,workspaceRoot,manifestSha256,sourceCommit:options.sourceCommit,schemaVersion:'0007'});
+  console.log('Synthetic restore ms: '+(Date.now()-restoreStarted));
   t.after(()=>{
-    try{docker(['rm','-f',restored.postgresContainer]);}catch{}
-    for(const v of [restored.pgVolume,restored.assetsVolume]){try{docker(['volume','rm',v]);}catch{}}
+    try{
+      const owner=docker(['inspect','--format','{{index .Config.Labels "studio.recovery.id"}}',restored.postgresContainer],{encoding:'utf8'}).trim();
+      if(owner===restored.project)docker(ci?['rm','-f',restored.postgresContainer]:['stop','--time','20',restored.postgresContainer]);
+    }catch{}
+    if(ci)for(const v of [restored.pgVolume,restored.assetsVolume]){try{docker(['volume','rm',v]);}catch{}}
+    if(ownerDrill)console.log('Synthetic recovery namespace retained (no volume deletion): '+restored.project);
   });
   assert.equal(restored.status,'quarantined');
   assert.notEqual(restored.assetsVolume,volume);

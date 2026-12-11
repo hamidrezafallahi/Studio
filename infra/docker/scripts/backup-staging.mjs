@@ -50,11 +50,19 @@ async function inspectProject(project) {
   if (assets.length !== 1 || assets[0].Name !== project + '_assets'
     || !worker.mounts.some(m => m.Type === 'volume' && m.Name === assets[0].Name && m.Destination === '/var/lib/studio/assets'))
     throw new Error('Expected shared Compose assets volume');
+  const pgMount = pg.mounts.filter(m=>m.Type==='volume'&&m.Destination==='/var/lib/postgresql');
+  if(pgMount.length!==1||pgMount[0].Name!==project+'_pgdata')
+    throw new Error('Expected Compose PostgreSQL volume');
+  const pgdata=pgMount[0].Name;
+  if(await docker(['volume','inspect','--format','{{index .Labels "com.docker.compose.project"}}',pgdata])!==project)
+    throw new Error('Unexpected PostgreSQL volume ownership');
+  if(await docker(['ps','-q','--no-trunc','--filter','volume='+pgdata])!==pg.id)
+    throw new Error('Unexpected PostgreSQL volume mount');
   const volume = assets[0].Name;
   if (await docker(['volume','inspect','--format','{{index .Labels "com.docker.compose.project"}}',volume]) !== project)
     throw new Error('Unexpected assets volume ownership');
   if (await docker(['ps','-q','--filter','volume='+volume])) throw new Error('Assets volume still mounted by a running container');
-  return { pg: pg.id, api: api.id, worker: worker.id, runtime_image_id: api.image, postgres_image_id: pg.image, volume };
+  return { pg: pg.id, api: api.id, worker: worker.id, runtime_image_id: api.image, postgres_image_id: pg.image, volume, pgdata };
 }
 async function query(pg, sql) {
   return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-At','-v','ON_ERROR_STOP=1','-c',sql]);
