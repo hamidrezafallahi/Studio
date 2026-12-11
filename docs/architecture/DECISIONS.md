@@ -75,3 +75,7 @@ T04-D01–D08 are proposed deployment decisions, not accepted implementation or 
 ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
 
 ADR-038: explicit human approval plus per-client independent signature for the content v2 publish pilot. Operator-provisioned connection/destination binding, no model signing capability, no downgrade to site-admin or v1. See T05-STUDIO-CONTENT.md.
+
+
+## T05.ARCH.2 — MCP-first (owner-approved, 2026-12-11)
+Decision T05-ADR-MCP-FIRST supersedes ADR-037 only for new T05 site article integration: use a reusable typed MCP client/profile, not a bespoke REST adapter for each new site. ADR-038 security and all ActionIntent gates remain binding. Preserve historical CMS v1 and Zernio. Retire Luca content REST only after equivalent MCP acceptance and consumer audit. See [T05-MCP-FIRST](../implementation/T05-MCP-FIRST.md). Implementation not started; no dependency or deployment changes.

@@ -27,3 +27,7 @@ Security source review: explicit human approval even auto_scoped; worker rereads
 
 ## T05.2B-R — review hardening (2026-12-11)
 Follow-up review: content-v2 POST 429/404 can be gateway responses after a forwarded write; classify them as unknown, never schedule a blind retry. Worker reconciliation requires the original authority binding even for pre-existing/unbound v2 intents and independently forbids automatic resend on NOT_FOUND for v2. Regression tests simulate a committed draft with 404/429 and a transient 404 after committed publish with lost response; a later positive receipt is required. Luca companion adds independent RequiredDelegatedApprovalClients marker to retain delegated-only mode during key revocation. No Docker or T04.2 files modified, no live publication; CI pending. Keep both PRs draft. Independent review, isolated Docker egress/key mounts, live TLS and real staging wire acceptance remain gates. Luca master triggers VPS deploy, so use isolated feature-branch build and disposable staging DB before merge.
+
+
+## Current architecture decision — T05.ARCH.2
+Owner-approved MCP-first target supersedes REST transport plan; [T05-MCP-FIRST.md](T05-MCP-FIRST.md) is normative for next work. Existing REST adapter is migration baseline, not target; keep all approval/idempotency/reconciliation security. 5d55f04 CI 48803669377 passed 21/21 targeted tests, zero failure/skip; no MCP or live staging proof. Next Luca contract freeze/protected host, then Studio generic MCP connector. No new runtime implementation yet.

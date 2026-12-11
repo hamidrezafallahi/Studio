@@ -486,3 +486,7 @@ Security source review: explicit human approval even auto_scoped; worker rereads
 
 ### T05.2B-R — follow-up security hardening (2026-12-11)
 Reviewed signed approval and reconciliation source; v2 write 404/429 now unknown, no auto-resend on NOT_FOUND for bound/current v2, no reconciliation of unbound v2 destination. Added scoped regression cases. Companion Luca delegated-mode revocation marker and master deployment risk recorded in T05-STUDIO-CONTENT.md. No Docker execution, independent reviewer, production changes, or merge; CI pending. T04.2 branch untouched.
+
+
+### T05.ARCH.2 — owner-approved MCP-first direction (2026-12-11)
+Agent: ChatGPT via GitHub connector, architecture documentation only. Baseline 5d55f04; companion Luca fb4a044. Read AGENTS, CLAUDE, implementation README, T05 docs, decisions/progress and work-report context. Files: T05-MCP-FIRST.md, T05-STUDIO-CONTENT.md, DECISIONS.md, PROGRESS.md, this report. Prior CI 48803669377 passed 20 CMS + 1 PostgreSQL worker test, typecheck/contracts; no new runtime tests for docs-only slice. Actual SDK compatibility, real MCP C#/TS wire, independent review, staging, controlled egress/key mounts and REST retirement all pending. T04.2 branch untouched. Next: Luca contract and protected MCP implementation (A), then Studio typed connector (B). Both PR #4 remain draft.

@@ -87,3 +87,7 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - T05.2B: T04.1 master synchronized; post-sync CI 20/20 passed. Security follow-up in Luca, staging/key isolation and independent review remain open; see T05-STUDIO-CONTENT.md.
 
 - T05.2B-R: follow-up security changes registered on T05 branch; targeted CI and independent reviewer pending. T05.2C uses isolated staging before any merge that can trigger deployment. T04.2 development remains separate.
+
+
+## T05.ARCH.2 — MCP-first (2026-12-11)
+- **passed (architecture decision only)** — owner approved MCP-first, roadmap and acceptance gates in [T05-MCP-FIRST.md](T05-MCP-FIRST.md). Prior T05.2B-R baseline 5d55f04 CI 21/21, zero failed/skipped; not MCP evidence. Next T05.ARCH.2A on Luca; Studio T05.ARCH.2B after shared contract freeze; T05.2C follows cross-runtime CI. T04.2 parallel. No merge or deployment.
