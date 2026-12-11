@@ -1,4 +1,4 @@
-// Bind the retained single-platform OCI manifest to the Docker config ID tested
+// Bind the retained single-platform OCI manifest to the Docker manifest ID tested
 // by the existing strict scanner. Does not grant approval or publish anything.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -25,12 +25,14 @@ export function manifestBinding(bytes, imageID) {
   requireMatch(digest.test(imageID) && m.schemaVersion===2 &&
     m.mediaType==='application/vnd.oci.image.manifest.v1+json' &&
     m.config?.mediaType==='application/vnd.oci.image.config.v1+json' &&
-    m.config.digest===imageID && Number.isSafeInteger(m.config.size) && m.config.size>0 &&
+    digest.test(m.config.digest) && Number.isSafeInteger(m.config.size) && m.config.size>0 &&
     Array.isArray(m.layers) && m.layers.length>0 &&
     m.layers.every(l=>digest.test(l.digest)&&Number.isSafeInteger(l.size)&&l.size>0 &&
       ['application/vnd.oci.image.layer.v1.tar','application/vnd.oci.image.layer.v1.tar+gzip','application/vnd.oci.image.layer.v1.tar+zstd'].includes(l.mediaType)),
-    'OCI manifest/config mismatch or unsupported image format');
-  return 'sha256:'+sha256(bytes);
+    'Invalid OCI manifest/config or unsupported image format');
+  const manifest='sha256:'+sha256(bytes);
+  requireMatch(manifest===imageID,'OCI manifest digest does not match tested Docker image ID');
+  return manifest;
 }
 export function validateCandidate(v) {
   requireMatch(exact(v,['format','role','platform','source_commit','pr_head','ci_run_id','ci_attempt','image_id','manifest_digest','archive_sha256','scan_sha256','sbom_sha256','evidence_sha256']) &&
@@ -43,7 +45,7 @@ export function validateCandidate(v) {
     'Invalid candidate descriptor');
   return v;
 }
-const common=['source.txt','image.txt','node-final.sha256','dependency-inventory.tsv','scanner-version-after.txt'];
+const common=['source.txt','image.txt','node-final.sha256','dependency-inventory.tsv','scanner-version-after.txt','oci-index.json','archive-before.sha256'];
 export async function evidenceHash(dir,role) {
   const files=role==='runtime'?[...common,'media-linkage.txt','binary-symbols.txt','binary-files.txt']:common;
   const lines=[];

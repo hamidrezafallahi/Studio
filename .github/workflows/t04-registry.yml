@@ -88,11 +88,22 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           printf 'checkout=%s\npr_head=%s\nbase=%s\nplatform=linux/amd64\nversion=%s\n' "$REV" "$PR_HEAD" "$BASE" "$VERSION" > "$E/source.txt"
           printf 'final_base=%s\nfinal_stage=minimal-final-base\n' "$DEBIAN" >> "$E/source.txt"
-          docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
+          docker buildx build --platform linux/amd64 --output "type=oci,dest=$E/candidate.oci.tar,oci-mediatypes=true,compression=gzip" --provenance=false --sbom=false \
             --target "$TARGET" --build-arg "NODE_IMAGE=$BASE" --build-arg "DEBIAN_IMAGE=$DEBIAN" --build-arg FINAL_BASE_STAGE=minimal-final-base \
             --label "org.opencontainers.image.revision=$REV" --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.source=https://github.com/hamidrezafallahi/Studio" \
             --metadata-file "$E/build.json" --tag "studio-$TARGET:registry-ci" -f infra/docker/Dockerfile .
+          # Single-platform OCI is the source of truth; load the exact bytes before testing.
+          # Docker 29 containerd store uses a manifest ID, not a config ID.
+          tar -xOf "$E/candidate.oci.tar" index.json > "$E/oci-index.json"
+          DIGEST=$(node -e 'const x=require(process.argv[1]);if(x.manifests?.length!==1||x.manifests[0].mediaType!=="application/vnd.oci.image.manifest.v1+json"||!/^sha256:[a-f0-9]{64}$/.test(x.manifests[0].digest))process.exit(1);console.log(x.manifests[0].digest)' "$E/oci-index.json")
+          tar -xOf "$E/candidate.oci.tar" "blobs/sha256/${DIGEST#sha256:}" > "$E/manifest.json"
+          test "sha256:$(sha256sum "$E/manifest.json" | cut -d' ' -f1)" = "$DIGEST"
+          sha256sum "$E/candidate.oci.tar" | cut -d' ' -f1 > "$E/archive-before.sha256"
+          docker load --input "$E/candidate.oci.tar"
+          # Tag by exact loaded manifest ID, even if archive naming differs.
+          docker tag "$DIGEST" "studio-$TARGET:registry-ci"
+          test "$(docker image inspect --format '{{.Id}}' "studio-$TARGET:registry-ci")" = "$DIGEST"
           docker image inspect "studio-$TARGET:registry-ci" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}} {{.Size}}' > "$E/image.txt"
       - name: Smoke candidate (no API/worker, credentials or external network)
         id: smoke
@@ -186,16 +197,11 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends skopeo
-          skopeo --version
           E="$RUNNER_TEMP/registry-evidence"
           IMAGE="studio-$TARGET:registry-ci"
-          skopeo copy --format oci "docker-daemon:$IMAGE" "oci-archive:$E/candidate.oci.tar:candidate"
-          skopeo inspect --raw "oci-archive:$E/candidate.oci.tar:candidate" > "$E/manifest.json"
-          # Read back the exact archive and confirm it preserves the tested config/layers.
-          skopeo copy "oci-archive:$E/candidate.oci.tar:candidate" "docker-daemon:studio-$TARGET:archive-check"
-          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$(docker image inspect --format '{{.Id}}' "studio-$TARGET:archive-check")"
+          # No conversion or rebuild after validation.
+          test "$(sha256sum "$E/candidate.oci.tar" | cut -d' ' -f1)" = "$(cat "$E/archive-before.sha256")"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "sha256:$(sha256sum "$E/manifest.json" | cut -d' ' -f1)"
           node infra/docker/scripts/registry-candidate.mjs "$E" "$TARGET" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           sha256sum "$E/candidate.json"
       - name: Upload retained OCI archive separately

@@ -25,10 +25,10 @@ test('new finding blocks, fixable or unmatched approval cannot be used',()=>{
  assert.throws(()=>check(approval(),report([])));
  assert.throws(()=>check(approval(),report([finding,finding])));
 });
-test('OCI digest is raw manifest hash, not image config ID; reject wrong config and index',()=>{
+test('OCI digest is raw manifest hash, not image config ID; reject wrong manifest ID and index',()=>{
  const manifest={schemaVersion:2,mediaType:'application/vnd.oci.image.manifest.v1+json',config:{mediaType:'application/vnd.oci.image.config.v1+json',digest:i,size:10},layers:[{mediaType:'application/vnd.oci.image.layer.v1.tar+gzip',digest:m,size:100}]};
- const bytes=Buffer.from(JSON.stringify(manifest));assert.equal(manifestBinding(bytes,i),'sha256:'+sha256(bytes));
- assert.throws(()=>manifestBinding(bytes,m));assert.throws(()=>manifestBinding(Buffer.from(JSON.stringify({...manifest,mediaType:'application/vnd.oci.image.index.v1+json'})),i));
+ const bytes=Buffer.from(JSON.stringify(manifest));const id='sha256:'+sha256(bytes);assert.equal(manifestBinding(bytes,id),id);
+ assert.throws(()=>manifestBinding(bytes,m));assert.throws(()=>manifestBinding(bytes,i));assert.throws(()=>manifestBinding(Buffer.from(JSON.stringify({...manifest,mediaType:'application/vnd.oci.image.index.v1+json'})),i));
 });
 
 test('approval cannot use array coercion for package or CVE',()=>{
