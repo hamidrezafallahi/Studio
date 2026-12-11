@@ -217,6 +217,30 @@ it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') 
     });
     assert.match(String(committed['article_receipt_hash']), /^[a-f0-9]{64}$/);
     assert.ok(!JSON.stringify(committed).includes('fixture-secret'));
+    if (mcp && !crash) {
+      // Actual studio_app connection under RLS, not the migration owner.
+      const db = h.studio.deps.db;
+      await db.tenant(scope, async tx => {
+        assert.equal((await tx.query('SELECT current_user AS role')).rows[0]?.role, 'studio_app');
+      });
+      for (const sql of [
+        "UPDATE action_intents SET target=jsonb_set(target,'{article_receipt_hash}',to_jsonb(repeat('0',64))) WHERE id=$1",
+        "UPDATE action_intents SET target=target-'article_receipt_hash' WHERE id=$1",
+        "UPDATE action_intents SET target=jsonb_set(target,'{content_authority_binding}',to_jsonb(repeat('0',64))) WHERE id=$1",
+        "INSERT INTO action_intents SELECT (jsonb_populate_record(NULL::action_intents,to_jsonb(a)||jsonb_build_object('id',uuidv7(),'idempotency_key','fixture-forbidden-insert','provider_key','fixture-forbidden-insert','state','failed'))).* FROM action_intents a WHERE id=$1",
+      ]) {
+        await assert.rejects(db.tenant(scope, tx => tx.query(sql, [second.id])), /article receipt commitment/);
+      }
+      // A legacy/uncommitted row remains ordinary, but a non-executing intent
+      // cannot be initialized by fabricating a well-shaped commitment.
+      await assert.rejects(db.tenant(scope, tx => tx.query(
+        "UPDATE action_intents SET target=jsonb_set(target,'{article_receipt_hash}',to_jsonb(repeat('0',64))),version=version+1 WHERE id=$1", [first.id])), /invalid article receipt commitment/);
+      const cross = await db.tenant({ workspaceId: randomUUID(), brandId: randomUUID() }, tx => tx.query(
+        "UPDATE action_intents SET target=target-'article_receipt_hash' WHERE id=$1", [second.id]));
+      assert.equal(cross.rowCount, 0);
+      // The following existing crash/reconciliation/state transitions must still
+      // pass with the trigger active; never rebuild the commitment from receipt.
+    }
     assert.equal((await owner.ok('getIntent', { params: { ...params, intent_id: second.id } })).state, crash ? 'executing' : 'unknown');
     if (crash) {
       // The failed worker lease must expire before another tick may reconcile.
