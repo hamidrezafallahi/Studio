@@ -52,3 +52,6 @@
 
 ## T04.1 Docker foundation (2026-12-11)
 - **in_progress / untested** — initial two-image Dockerfile, Compose fresh staging, role bootstrap, one-shot migration, external secret files, shared asset volume, API health check and standalone dashboard. See [T04 design](T04-DOCKER-DEPLOYMENT.md) and [staging instructions](../../infra/docker/README.md). No Docker available in agent environment; no Linux build or smoke evidence. M8 remains open; T03 unchanged. Next: isolated build and smoke, fix failures before merge.
+
+### T04.1 staging evidence (2026-12-11)
+- Owner Windows PowerShell / Docker Desktop Linux engine 29.5.3, Compose 5.1.4: both images built in 492.3s; initial startup healthy PG/API/dashboard, bootstrap and migrate exit 0, worker running. Dashboard works per owner; full brand creation and owner-login persistence not confirmed. Down/up succeeded without removing volumes; migration log `0 applied; schema 0007`. Debian 12 amd64: Chromium 156.0.8078.129, FFmpeg/FFprobe 5.1.9; synthetic 50-frame H.264 MP4 at 720x1280 generated and probed successfully. Chromium non-root headless smoke failed `No usable sandbox!`; explicit chromium-sandbox dependency added; retest pending. See [evidence](evidence/T04/staging-smoke.md). T04 remains in_progress; no production Linux host, real Studio render, vault/asset persistence or live providers verified.

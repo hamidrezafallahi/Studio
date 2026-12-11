@@ -24,7 +24,7 @@ CMD ["node", "apps/dashboard/server.js"]
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production STUDIO_PROFILE=server STUDIO_HOME=/var/lib/studio
-RUN apt-get update && apt-get install -y --no-install-recommends chromium ffmpeg fontconfig fonts-dejavu-core ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-sandbox ffmpeg fontconfig fonts-dejavu-core ca-certificates && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /var/lib/studio/assets
 COPY --from=runtime-deps --chown=node:node /app/ /app/
 USER node

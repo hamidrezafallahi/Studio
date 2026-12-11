@@ -426,3 +426,12 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **نتیجه:** partial / untested. No live calls, deployment, publish or spend. Two images as design PR; provider egress blocked in staging. No changes to SQL or provider contracts.
 - **مانع:** Linux build and real Chromium sandbox, dependency closure, role/migration, secret permissions, asset persistence, worker heartbeat, HTTPS, backup/restore and CI still need evidence.
 - **بعدی:** fresh disposable Compose build, ps/logs and smoke; fix defects before merge. No real owner data.
+
+### 2026-12-11 — owner / ChatGPT GitHub connector — T04.1 staging smoke + sandbox dependency
+- **هدف:** verify fresh Compose deployment, recreate and media tools; address actual Chromium failure.
+- **فایل‌ها:** infra/docker/Dockerfile, infra/docker/README.md, T04 plan, PROGRESS, WORK-REPORT and evidence/T04/staging-smoke.md.
+- **آزمون:** owner ran Compose build/up/down/up/ps, migration logs and media CLI smoke at ea8a963. Both images built; bootstrap/migrate 0, PG/API/dashboard healthy at initial startup; worker running, dashboard owner-reported working. Rerun migrations 0, schema 0007. FFmpeg synthetic H.264 MP4 720x1280 verified by FFprobe. Chromium headless failed No usable sandbox. Added explicit Debian chromium-sandbox; fix not yet built/tested.
+- **محیط:** Windows PowerShell 5.1, Docker Desktop Linux containers, Docker 29.5.3 / Compose 5.1.4; Debian 12 amd64 runtime. No real credentials/calls/spend.
+- **نتیجه:** partial / failed Chromium gate; no master change. No full brand creation, owner-login persistence, actual Studio render, Vault/asset persistence or production Linux host verified.
+- **شواهد:** docs/implementation/evidence/T04/staging-smoke.md; official Debian package https://packages.debian.org/bookworm/chromium-sandbox .
+- **بعدی:** rebuild runtime, recreate API/worker preserving volumes, retry headless with sandbox intact; if namespace failure, investigate restricted OCI/host policy, not broad privilege grants. Then actual app render/Vault/asset tests.
