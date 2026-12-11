@@ -109,7 +109,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   assert.ok(!forbidden.ok || forbiddenText.includes('"isError":true') || forbiddenText.includes('"error"'));
   console.log('T05 cross-runtime OAuth isolation PASS');
 
-  let draftRequests = 0, publishRequests = 0, successfulPublishRequests = 0, operationRequests = 0;
+  let draftRequests = 0, publishRequests = 0, successfulPublishRequests = 0, deniedRequests = 0, operationRequests = 0;
   let mode: 'pause' | 'tamper' | 'expired' | 'wrong-key' | 'lose' = 'pause';
   let hideReceipt = false;
   let afterDraft: (() => Promise<void>) | undefined;
@@ -148,6 +148,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       if (mode !== 'lose') {
         assert.equal(result['isError'], true);
         assert.equal(envelope?.['status_code'], 403);
+        deniedRequests++;
       } else {
         assert.notEqual(result['isError'], true);
         assert.equal(envelope?.['status_code'], 200);
@@ -255,6 +256,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
       assert.equal(successfulPublishRequests, 0);
     }
     assert.equal(publishRequests, 3);
+    assert.equal(deniedRequests, 3);
     mode = 'lose';
     const intent = await createIntent();
     await approve(intent);
@@ -278,7 +280,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.ok(actualEvidence);
     assert.equal(actualEvidence['intentId'], intent.id);
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
-      successfulPublishRequests, operationRequests }), { mode: 0o600, flag: 'wx' });
+      successfulPublishRequests, deniedRequests, operationRequests }), { mode: 0o600, flag: 'wx' });
     console.log('T05 cross-runtime worker PASS: approval, pause, 3 server denials, lost commit response, reconciliation; no REST or repeated publication');
   } finally { await h.close(); }
 });

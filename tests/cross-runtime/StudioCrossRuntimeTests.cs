@@ -167,8 +167,8 @@ public sealed class StudioCrossRuntimeTests
             catch { if (!child.HasExited) child.Kill(entireProcessTree: true); throw; }
             // The Node fixture deliberately reports only assertions and redacted counts.
             var output = (await stdout) + "\n" + (await stderr);
-            Assert.DoesNotContain(secret, output);
-            Assert.DoesNotContain("-----BEGIN PRIVATE KEY-----", output);
+            Assert.False(output.Contains(secret, StringComparison.Ordinal), "Fixture output contained credential.");
+            Assert.False(output.Contains("-----BEGIN PRIVATE KEY-----", StringComparison.Ordinal), "Fixture output contained key.");
             Assert.True(child.ExitCode == 0, output);
             Assert.Contains("T05 cross-runtime worker PASS", output);
 
@@ -199,6 +199,7 @@ public sealed class StudioCrossRuntimeTests
             Assert.Equal(keyId, link.ApprovalKeyId);
             Assert.Null(link.ApprovedBy);
             Assert.Equal(4, e.GetProperty("publishRequests").GetInt32());
+            Assert.Equal(3, e.GetProperty("deniedRequests").GetInt32());
             Assert.Equal(1, e.GetProperty("successfulPublishRequests").GetInt32());
             Assert.Equal(5, e.GetProperty("draftRequests").GetInt32());
             var approval = new SignedArticleApproval(keyId, link.ExternalApprovalId, link.ExternalApproverId,

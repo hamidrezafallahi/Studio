@@ -46,12 +46,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: studio
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: hamidrezafallahi/luca-dev
-          ref: ee1b9183c133d72f1b189411ec43bff3d61c4562
-          path: luca
-          persist-credentials: false
+      - name: Fetch exact public Luca commit without submodules
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init luca
+          git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin ee1b9183c133d72f1b189411ec43bff3d61c4562
+          git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
       - name: Verify pinned revisions
         run: |
           test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
