@@ -45,3 +45,7 @@ Official TypeScript machine auth: https://ts.sdk.modelcontextprotocol.io/v2/clie
 
 ## Repository handoff
 This repo owns the generic connector, worker, dashboard, T05 acceptance and T05-specific Docker override. Baseline 5d55f04: run 48803669377 21/21 targeted tests and typecheck/contracts passed, mock HTTP only. Companion Luca baseline fb4a044. Next after Luca contract freeze: T05.ARCH.2B.
+
+
+### ARCH.2B.2 implementation status
+Official TypeScript SDK and generated lock are on PR #4, explicit MCP connection selection and SDK wire/mock tests added; see [T05-MCP-CONNECTOR.md](T05-MCP-CONNECTOR.md). CI pending, cross-runtime ARCH.2C and all staging/release gates remain open. No REST fallback for MCP, no merge.

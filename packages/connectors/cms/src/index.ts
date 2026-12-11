@@ -15,6 +15,7 @@ import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
 import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
+export { createSdkContentMcpSession } from './mcp-sdk.ts';
 export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, type ArticleAuthority } from './approval.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';
 
@@ -59,7 +60,7 @@ export interface CmsConnectorOptions {
   allowedV2Origins?: readonly string[];
   /** MCP has its own explicit operator allowlist. No REST fallback. */
   allowedMcpOrigins?: readonly string[];
-  /** Internal SDK composition seam; absent until the pinned SDK passes dependency/wire review. */
+  /** Internal SDK composition seam; provided by the runtime, or a test-only injected session. */
   mcpSessionFactory?: ContentMcpSessionFactory;
 }
 

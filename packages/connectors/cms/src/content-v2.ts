@@ -46,7 +46,7 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions, profile
   if (url.pathname !== '/' || url.search || url.hash || isIP(url.hostname.replace(/^\[|\]$/g, ''))) return failValidation();
   if (isTestOnlyHostname(url.hostname) && !options.fetch) return failValidation();
   const mcp = profile === CONTENT_MCP_PROFILE;
-  // No SDK installed yet: fail before metadata, secret resolution or network.
+  // Missing trusted SDK composition: fail before metadata, secret resolution or network.
   if (mcp && !options.mcpSessionFactory) return failValidation();
   const allowed = mcp ? options.allowedMcpOrigins ?? (process.env['STUDIO_CONTENT_MCP_ORIGINS'] ?? '').split(',').map(s => s.trim())
     : options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());

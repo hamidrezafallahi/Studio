@@ -27,5 +27,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm contracts:check
-      - run: node --test packages/connectors/cms/src/cms.contract.test.ts packages/connectors/cms/src/content-v2.test.ts packages/connectors/cms/src/mcp-profile.test.ts
+      - run: node --test packages/connectors/cms/src/cms.contract.test.ts packages/connectors/cms/src/content-v2.test.ts packages/connectors/cms/src/mcp-profile.test.ts packages/connectors/cms/src/mcp-sdk.test.ts
       - run: node scripts/run-tests.ts --only tests/acceptance/t05-signed-content.test.ts

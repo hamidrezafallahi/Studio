@@ -369,17 +369,18 @@ export default function ConnectionsPage() {
   };
   const [form, setForm] = useState(emptyForm);
   const addingCms = adding?.manifest.provider_id === 'cms';
-  const addingContentV2 = addingCms && form.protocol === 'content-article-v2';
+  const addingMcp = addingCms && form.protocol === 'content-article-mcp-v1';
+  const addingSignedContent = addingMcp || (addingCms && form.protocol === 'content-article-v2');
   const addingZernio = adding?.manifest.provider_id === 'zernio';
 
   const create = useMutation(async () => {
     if (!adding || ((addingCms || addingZernio) && !form.secret.trim()) ||
-      (addingContentV2 && !form.client_id.trim())) return;
+      (addingSignedContent && !form.client_id.trim())) return;
     const config: Record<string, string> = {};
     if (addingCms) {
       config.base_url = form.base_url.trim();
       config.protocol = form.protocol;
-      if (addingContentV2) {
+      if (addingSignedContent) {
         config.client_id = form.client_id.trim();
       } else {
         const paths = {
@@ -494,7 +495,7 @@ export default function ConnectionsPage() {
         footer={
           <>
             <Button disabled={create.pending} onClick={closeDialog}>انصراف</Button>
-            <Button variant="primary" pending={create.pending} disabled={(requiresKey && !form.secret.trim()) || (addingCms && !form.base_url.trim()) || (addingContentV2 && !form.client_id.trim())} onClick={() => void create.run()}>
+            <Button variant="primary" pending={create.pending} disabled={(requiresKey && !form.secret.trim()) || (addingCms && !form.base_url.trim()) || (addingSignedContent && !form.client_id.trim())} onClick={() => void create.run()}>
               افزودن و آزمون
             </Button>
           </>
@@ -532,13 +533,14 @@ export default function ConnectionsPage() {
                   <select {...props} className="select" value={form.protocol}
                     onChange={(event) => setForm((previous) => ({ ...previous, protocol: event.target.value, secret: '' }))}>
                     <option value="studio-article-v1">قرارداد قدیمی v1</option>
-                    <option value="content-article-v2">Content API v2 — OAuth سرویس (آزمایشی)</option>
+                    <option value="content-article-v2">Content API v2 — OAuth سرویس (مسیر موقت)</option>
+                    <option value="content-article-mcp-v1">MCP مقاله — OAuth سرویس (آزمایشی)</option>
                   </select>
                 )}
               </Field>
               <Field
                 label="نشانی پایهٔ HTTPS API"
-                hint={addingContentV2 ? "مبدأ HTTPS آزمایشی که اپراتور سرور مجاز کرده است." : "فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."}
+                hint={addingMcp ? "فقط مبدأ HTTPS مجاز MCP؛ مسیر /mcp/service به‌صورت ثابت توسط سرور انتخاب می‌شود." : addingSignedContent ? "مبدأ HTTPS آزمایشی که اپراتور سرور مجاز کرده است." : "فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."}
               >
                 {(props) => (
                   <input
@@ -552,10 +554,10 @@ export default function ConnectionsPage() {
                   />
                 )}
               </Field>
-              {addingContentV2 ? (
+              {addingSignedContent ? (
                 <>
                   <Banner tone="info">
-                    شناسه و راز سرویس صادرشده برای همین برند را وارد کنید؛ رمز حساب مدیر سایت لازم نیست.
+                    {addingMcp ? 'شناسه و راز سرویس اختصاصی MCP همین برند را وارد کنید؛ از کلید REST استفاده نکنید.' : 'شناسه و راز سرویس صادرشده برای همین برند را وارد کنید؛ رمز حساب مدیر سایت لازم نیست.'}
                     انتشار فقط پس از تنظیم کلید امضا توسط اپراتور و تأیید انسانی همان نسخه مجاز است؛ آزمون سلامت گواه انتشار نیست.
                   </Banner>
                   <Field label="Client ID">
@@ -628,7 +630,7 @@ export default function ConnectionsPage() {
           ) : null}
           {adding?.manifest.is_sample ? null : (
             <Field
-              label={addingContentV2 ? 'Client Secret' : addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
+              label={addingSignedContent ? 'Client Secret' : addingCms ? 'کلید API سایت' : addingZernio ? 'کلید API زرنیو' : 'راز اتصال'}
               required={requiresKey}
               optional={!requiresKey}
               hint="کلید در انبار امن سرور رمزگذاری می‌شود و پس از ذخیره نمایش داده نمی‌شود؛ نیازی به فایل یا مسیر env نیست."

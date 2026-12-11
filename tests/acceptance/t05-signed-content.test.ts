@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
 import { hashContentRevision } from '@studio/domain';
-import { articleApprovalMessage, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type CmsFetch, type ContentMcpSessionFactory } from '../../packages/connectors/cms/src/index.ts';
+import { articleApprovalMessage, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type CmsFetch, createSdkContentMcpSession } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
-for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'injected MCP session' : 'REST') + ') requires actual approval, rechecks policy, and reconciles without resending', async () => {
+for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'official MCP SDK + mock HTTP' : 'REST') + ') requires actual approval, rechecks policy, and reconciles without resending', async () => {
   const origin = 'https://t05.example.invalid', clientId = 'studio-test', keyId = 'fixture-key';
   const resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -91,8 +91,8 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'injecte
     const operation = url.pathname.split('/').pop()!;
     return !hideReceipt && publications.has(operation) ? Response.json(publications.get(operation)) : Response.json({}, { status: 404 });
   };
-  // The fake application is shared across transports only inside this test. The MCP
-  // connector itself must never call REST routes or /me. No SDK/live-wire proof.
+  // The actual SDK uses the narrow HTTP seam; only the fake application inside
+  // this test shares the existing REST handler fixture. No remote REST or /me.
   const mcpFetch: CmsFetch = async (raw, init) => {
     const path = new URL(raw).pathname;
     assert.equal(new URL(raw).origin, origin);
@@ -100,36 +100,51 @@ for (const mcp of [false, true]) it('T05 signed publication (' + (mcp ? 'injecte
       return Response.json({ resource, authorization_servers: [issuer], bearer_methods_supported: ['header'] });
     if (path === '/.well-known/oauth-authorization-server/api/service-identity/')
       return Response.json({ issuer, token_endpoint: issuer + 'token', grant_types_supported: ['client_credentials'] });
-    assert.equal(path, '/api/service-identity/token');
-    return fetch(raw, init);
-  };
-  const sessionFactory: ContentMcpSessionFactory = async options => {
-    assert.equal(options.resource, resource);
-    return {
-      async listTools() { return ['content_health', 'create_article_draft', 'get_operation_status',
-        ...(tokenScopes.includes('articles.publish') ? ['publish_article'] : [])]; },
-      async callTool(name, args) {
-        const request = args['request'] as Record<string, unknown> | undefined;
-        let path: string, method = 'GET', body: unknown;
-        const headers = new Headers({ authorization: 'Bearer fixture-token' });
-        switch (name) {
-          case 'content_health': path = '/api/content/v2/health'; break;
-          case 'create_article_draft': path = '/api/content/v2/articles'; method = 'POST'; body = request!['input'];
-            headers.set('idempotency-key', String(request!['idempotency_key'])); break;
-          case 'publish_article': path = '/api/content/v2/articles/' + String(request!['article_id']) + '/publish';
-            method = 'POST'; body = request!['input']; headers.set('idempotency-key', String(request!['idempotency_key'])); break;
-          case 'get_operation_status': path = '/api/content/v2/operations/' + String(request!['operation_key']); break;
-        }
-        const response = await fetch(origin + path, { method, headers, redirect: 'error', body: body === undefined ? undefined : JSON.stringify(body) });
-        return { isError: !response.ok, structuredContent: { profile: CONTENT_MCP_PROFILE,
-          status_code: response.status, payload: await response.json(), client_id: clientId, resource } };
-      },
-      async close() {},
-    };
+    if (path === '/api/service-identity/token') return fetch(raw, init);
+    assert.equal(path, '/mcp/service');
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-token');
+    const rpc = JSON.parse(String(init.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: '2.0', id: rpc.id, result });
+    if (rpc.method === 'initialize') {
+      assert.equal(rpc.params.protocolVersion, '2025-11-25');
+      return reply({ protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } });
+    }
+    if (rpc.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    if (rpc.method === 'tools/list') {
+      const fields: Record<string, string[]> = {
+        content_health: [], create_article_draft: ['idempotency_key', 'input'], get_operation_status: ['operation_key'],
+        ...(tokenScopes.includes('articles.publish') ? { publish_article: ['idempotency_key', 'article_id', 'input'] } : {}),
+      };
+      return reply({ tools: Object.entries(fields).map(([name, keys]) => ({ name,
+        inputSchema: { type: 'object', properties: keys.length ? {
+          request: { type: 'object', properties: Object.fromEntries(keys.map(k => [k, {}])) },
+        } : {} }, outputSchema: { type: 'object', properties: {
+          profile: {}, status_code: {}, payload: {}, client_id: {}, resource: {},
+        } },
+      })) });
+    }
+    assert.equal(rpc.method, 'tools/call');
+    const name = rpc.params.name;
+    const request = rpc.params.arguments?.request as Record<string, unknown> | undefined;
+    let target: string, method = 'GET', body: unknown;
+    const headers = new Headers({ authorization: 'Bearer fixture-token' });
+    switch (name) {
+      case 'content_health': target = '/api/content/v2/health'; break;
+      case 'create_article_draft': target = '/api/content/v2/articles'; method = 'POST'; body = request!['input'];
+        headers.set('idempotency-key', String(request!['idempotency_key'])); break;
+      case 'publish_article': target = '/api/content/v2/articles/' + String(request!['article_id']) + '/publish';
+        method = 'POST'; body = request!['input']; headers.set('idempotency-key', String(request!['idempotency_key'])); break;
+      case 'get_operation_status': target = '/api/content/v2/operations/' + String(request!['operation_key']); break;
+      default: throw Error('Unexpected tool');
+    }
+    const response = await fetch(origin + target, { method, headers, redirect: 'error', body: body === undefined ? undefined : JSON.stringify(body) });
+    return reply({ content: [], isError: !response.ok, structuredContent: { profile: CONTENT_MCP_PROFILE,
+      status_code: response.status, payload: await response.json(), client_id: clientId, resource } });
   };
   let harness: Awaited<ReturnType<typeof createHarness>> | undefined;
   try {
-    harness = await createHarness(mcp ? { cmsFetch: mcpFetch, cmsMcpSessionFactory: sessionFactory } : { cmsFetch: fetch });
+    harness = await createHarness(mcp ? { cmsFetch: mcpFetch, cmsMcpSessionFactory: createSdkContentMcpSession } : { cmsFetch: fetch });
     const h = harness;
     const owner = await h.owner();
     const { brand } = await owner.ok('createBrand', { params: { workspace_id: owner.workspaceId },

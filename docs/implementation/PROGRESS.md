@@ -97,3 +97,6 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 
 
 - T05.ARCH.2B.2 **in_progress / dependency gate pending** — isolated read-only candidate lock generation and ESM/audit preflight added on PR #4; no runtime/UI activation. 2.4.0 candidate only, 2.5.0 below seven-day threshold. See T05-MCP-CONNECTOR.md. Existing frozen CI and T04.2 unchanged.
+
+
+- T05.ARCH.2B.2 **in_progress / runtime CI pending** — preflight 48814097970 passed, exact lock and pinned SDK composed; explicit MCP dashboard selection and real SDK mock-wire regression/Studio PostgreSQL worker tests added. No REST fallback, no deployment, no C#/TS acceptance claim. See T05-MCP-CONNECTOR.md. ARCH.2C after validation.
