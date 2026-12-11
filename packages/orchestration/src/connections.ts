@@ -246,7 +246,8 @@ export function createConnectionService(deps: StudioDeps) {
             label: body.label?.trim() || manifest.title_fa,
             status: 'needs_access',
             is_sample: manifest.is_sample,
-            auth_kind: manifest.auth_kind,
+            auth_kind: body.provider === 'cms' && body.config?.['protocol'] === 'content-article-v2'
+              ? 'oauth2' : manifest.auth_kind,
             secret_ref: secretRef,
             config: body.config ?? {},
           });

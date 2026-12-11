@@ -1,0 +1,25 @@
+name: T05 Studio content v2
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'packages/connectors/cms/**'
+      - 'packages/orchestration/src/connections.ts'
+      - 'apps/dashboard/src/app/(app)/b/**/connections/page.tsx'
+      - '.github/workflows/t05-content-v2.yml'
+permissions:
+  contents: read
+jobs:
+  contracts-and-cms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - run: npm install --global pnpm@11.9.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm contracts:check
+      - run: node --test packages/connectors/cms/src/cms.contract.test.ts packages/connectors/cms/src/content-v2.test.ts

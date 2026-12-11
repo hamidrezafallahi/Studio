@@ -407,3 +407,7 @@ _(جدیدترین ورودی در **بالای** این بخش اضافه شو�
 - **آزمون:** اجرا نشد؛ تست واحد alias اضافه شد. Git clone از محیط محاسباتی به دلیل DNS ناموفق؛ GitHub connector برای خواندن و نوشتن کد استفاده شد.
 - **نتیجه:** partial / untested؛ بدون انتشار و هزینه. اتصال env قبلی همچنان سازگار است. UI انتخاب حساب و مسیر media/preview هنوز Zernio-specific است. تنظیمات AI در UI، مدل محلی، harness و paid کامل نشده‌اند.
 - **برش بعدی:** اجرای typecheck/contract check/تست‌های هدفمند، سپس migration + API/UI مدل و generic publishing lifecycle طبق [طرح T03](T03-PROVIDER-REFACTOR.md).
+
+### 2026-12-11 — ChatGPT / GitHub connector — T05.2A
+- CMS protocol dispatch, OAuth/pinned HTTPS, strict draft receipt, connection form and OAuth metadata, mock tests and scoped CI. No schema migration. No T03/T04 branch edits.
+- Tests not run locally (Node22, git DNS unavailable); CI pending. Mock is not account evidence. Draft action not wired to worker; publication denied pending signed approval bridge. Next: review CI, then T05.2B and staging. See T05-STUDIO-CONTENT.md.

@@ -45,3 +45,6 @@
 
 ## T03 provider refactor (2026-12-11)
 - **in_progress** — [T03-PROVIDER-REFACTOR.md](T03-PROVIDER-REFACTOR.md). First slice: Zernio direct vault input, optional generic account discovery port, OpenRouter free-router alias. Tests not run in GitHub connector session; pending local validation. M3 historical results unchanged; M3 model settings/paid/local/harness extension and M5 provider-neutral execution remain open. No live publish/spend.
+
+## T05.2A (2026-12-11)
+- **in_progress** — [T05-STUDIO-CONTENT.md](T05-STUDIO-CONTENT.md). Explicit v2 OAuth CMS read probe and draft transport, no write capability exposed; CI pending. M4 live gate remains open.
