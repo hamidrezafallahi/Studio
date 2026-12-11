@@ -1,0 +1,130 @@
+# Fresh isolated staging only. Do not import real owner credentials yet.
+name: studio-t04
+x-runtime: &runtime
+  image: studio-runtime:t04-dev
+  build:
+    context: ../..
+    dockerfile: infra/docker/Dockerfile
+    target: runtime
+  init: true
+x-app-env: &app-env
+  STUDIO_PROFILE: server
+  STUDIO_HOME: /var/lib/studio
+  STUDIO_API_HOST: 0.0.0.0
+  STUDIO_API_PORT: "4310"
+  STUDIO_PUBLIC_URL: http://localhost:${STUDIO_DASHBOARD_PORT:-4300}
+  STUDIO_SAMPLE_DATA: "false"
+  STUDIO_TEXT_MODEL: template
+  STUDIO_BROWSER_PATH: /usr/local/bin/studio-chromium
+  STUDIO_FFMPEG_PATH: /usr/bin/ffmpeg
+  STUDIO_FFPROBE_PATH: /usr/bin/ffprobe
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets: [db_admin]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [db]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  bootstrap:
+    <<: *runtime
+    command: ["infra/docker/scripts/bootstrap-db.mjs"]
+    secrets: [db_admin, db_app, db_migrator]
+    networks: [db]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+  migrate:
+    <<: *runtime
+    command: ["infra/docker/scripts/migrate.ts"]
+    secrets: [db_migrator]
+    networks: [db]
+    restart: "no"
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+  api:
+    <<: *runtime
+    command: ["apps/api/src/main.ts"]
+    environment: *app-env
+    secrets: [db_app, master_key]
+    volumes:
+      - assets:/var/lib/studio/assets
+    networks: [db, app]
+    # Staging only: allow Chromium user namespaces; retain seccomp and non-root.
+    security_opt:
+      - seccomp=./seccomp/chromium.json
+      - no-new-privileges:true
+    shm_size: 256mb
+    restart: unless-stopped
+    stop_grace_period: 120s
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4310/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *runtime
+    command: ["apps/worker/src/main.ts"]
+    environment: *app-env
+    secrets: [db_app, master_key]
+    volumes:
+      - assets:/var/lib/studio/assets
+    networks: [db]
+    # Staging only: allow Chromium user namespaces; retain seccomp and non-root.
+    security_opt:
+      - seccomp=./seccomp/chromium.json
+      - no-new-privileges:true
+    shm_size: 256mb
+    restart: unless-stopped
+    stop_grace_period: 120s
+    depends_on:
+      api: {condition: service_healthy}
+  dashboard:
+    image: studio-dashboard:t04-dev
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile
+      target: dashboard
+    environment:
+      STUDIO_API_ORIGIN: http://api:4310
+      PORT: "4300"
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "127.0.0.1:${STUDIO_DASHBOARD_PORT:-4300}:4300"
+    networks: [app, edge]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4300/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+networks:
+  db: {internal: true}
+  app: {internal: true}
+  edge: {}
+volumes:
+  pgdata:
+  assets:
+secrets:
+  db_admin:
+    file: "${STUDIO_SECRETS_DIR:?set an external secret directory}/db_admin"
+  db_app:
+    file: "${STUDIO_SECRETS_DIR:?set an external secret directory}/db_app"
+  db_migrator:
+    file: "${STUDIO_SECRETS_DIR:?set an external secret directory}/db_migrator"
+  master_key:
+    file: "${STUDIO_SECRETS_DIR:?set an external secret directory}/master_key"
