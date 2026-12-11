@@ -75,7 +75,7 @@ RUN apt-get update && apt-get -o Acquire::Retries=3 upgrade -y --no-install-reco
     && groupadd --gid 1000 node && useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh node
 COPY --from=tools /usr/local/bin/node /usr/local/bin/node
 # Preserve the Node distribution license (verified at build time below).
-COPY --from=tools /usr/local/share/doc/node/ /usr/local/share/doc/node/
+COPY --from=tools /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
 RUN node --version && test -s /usr/local/share/doc/node/LICENSE \
     && ! command -v npm && ! command -v npx && ! command -v corepack && ! command -v yarn && ! command -v pnpm
 
