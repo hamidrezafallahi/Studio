@@ -37,12 +37,19 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,id=studio-pnpm-v11,target=/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile
 COPY . .
-RUN mkdir -p apps/dashboard/public && pnpm --filter @studio/dashboard build
+# Restore the exact workspace settings used for the frozen install.
+COPY --from=tools /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
+# A build must never silently reinstall dependencies or purge node_modules.
+RUN --mount=type=cache,id=studio-pnpm-v11,target=/pnpm/store,sharing=locked \
+    printf '\nverifyDepsBeforeRun: error\n' >> pnpm-workspace.yaml \
+    && mkdir -p apps/dashboard/public \
+    && CI=true pnpm --filter @studio/dashboard build
 
 FROM tools AS runtime-deps
 RUN --mount=type=cache,id=studio-pnpm-v11,target=/pnpm/store,sharing=locked \
     pnpm install --prod --frozen-lockfile
 COPY . .
+COPY --from=tools /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
 
 FROM ${NODE_IMAGE} AS dashboard
 WORKDIR /app
