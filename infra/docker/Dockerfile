@@ -28,16 +28,20 @@ COPY packages/security/package.json packages/security/
 COPY tests/package.json tests/
 COPY workflows/package.json workflows/
 
+# pnpm 11 requires typed values; generic --config.* CLI values can be strings.
+# Append Docker-only YAML settings to the build-stage copy, never to the checkout.
+RUN printf '\n# Docker-only build settings\nnetworkConcurrency: 4\nfetchTimeout: 300000\nfetchRetries: 4\nenableGlobalVirtualStore: false\npackageImportMethod: copy\nstoreDir: /pnpm/store\n' >> pnpm-workspace.yaml
+
 FROM tools AS dashboard-build
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,id=studio-pnpm-v11,target=/pnpm/store,sharing=locked \
-    pnpm install --frozen-lockfile --store-dir=/pnpm/store --config.fetch-timeout=300000 --config.fetch-retries=4 --config.network-concurrency=4 --config.enable-global-virtual-store=false --config.package-import-method=copy
+    pnpm install --frozen-lockfile
 COPY . .
 RUN mkdir -p apps/dashboard/public && pnpm --filter @studio/dashboard build
 
 FROM tools AS runtime-deps
 RUN --mount=type=cache,id=studio-pnpm-v11,target=/pnpm/store,sharing=locked \
-    pnpm install --prod --frozen-lockfile --store-dir=/pnpm/store --config.fetch-timeout=300000 --config.fetch-retries=4 --config.network-concurrency=4 --config.enable-global-virtual-store=false --config.package-import-method=copy
+    pnpm install --prod --frozen-lockfile
 COPY . .
 
 FROM ${NODE_IMAGE} AS dashboard
