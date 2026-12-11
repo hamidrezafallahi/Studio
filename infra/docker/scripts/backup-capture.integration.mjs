@@ -61,7 +61,7 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const mount=['--mount','type=volume,source='+volume+',target=/var/lib/studio/assets'];
   create(pg,['--label','com.docker.compose.service=postgres','--network','none',
     '--mount','type=volume,source='+pgVolume+',target=/var/lib/postgresql',
-    '-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18']);
+    '-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18','-c','max_prepared_transactions=2']);
   docker(['start',pg]);
   for(let i=0;i<60;i++){
     try { if(query(pg,'SELECT 1','postgres')==='1' && docker(['exec',pg,'pg_isready','-h','127.0.0.1','-U','postgres'],{encoding:'utf8'}).includes('accepting connections')) break; }
@@ -101,6 +101,11 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
     query(pg,"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='studio-t04-test-blocker'");
     await sessionDone;
   }
+  assert.deepEqual(await readdir(out),[]);
+  // No active backend is required for a prepared transaction to remain pending.
+  query(pg,"BEGIN; SELECT 1; PREPARE TRANSACTION 't04_synthetic_prepared'");
+  try{await assert.rejects(backupStaging(options),/Prepared transactions/);}
+  finally{query(pg,"ROLLBACK PREPARED 't04_synthetic_prepared'");}
   assert.deepEqual(await readdir(out),[]);
   // Reject symlink inside the source asset volume, not merely the bundle payload.
   docker(['run','--rm','--network','none',...mount,'--entrypoint','/bin/sh','postgres:18','-ec','ln -s fixture.txt /var/lib/studio/assets/link']);
@@ -155,4 +160,31 @@ test('full Studio PG18 schema, Vault, Assets, quiescence gates and isolated rest
   const restoredText=docker(['run','--rm','--network','none','--read-only','--user','1000:1000','--mount',
     'type=volume,source='+restored.assetsVolume+',target=/assets,readonly','--entrypoint','/bin/cat','postgres:18','/assets/fixture.txt'],{encoding:'utf8'});
   assert.equal(restoredText,'synthetic asset marker');
+  // A dump containing a postgres-owned object cannot be restored by the
+  // unprivileged import session. Failed target must be stopped/quarantined.
+  query(pg,'CREATE TABLE public.t04_privileged_owner_fixture(value text)');
+  let rejected;
+  try{
+    const incompatible=await backupStaging(options);
+    const pin=createHash('sha256').update(await readFile(join(incompatible,'manifest.json.age'))).digest('hex');
+    await assert.rejects(restoreDisposable({bundle:incompatible,identity,workspaceRoot,manifestSha256:pin,
+      sourceCommit:options.sourceCommit,schemaVersion:'0007'}),e=>{
+      const m=/Recovery failed; isolated namespace retained for inspection: (studio-t04-restore-[a-f0-9]{32})/.exec(e.message);
+      if(!m)return false;
+      rejected=m[1];return true;
+    });
+  }finally{query(pg,'DROP TABLE public.t04_privileged_owner_fixture');}
+  assert.ok(rejected);
+  const failedIds=docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+rejected],{encoding:'utf8'}).trim().split(/\s+/).filter(Boolean);
+  assert.equal(failedIds.length,1);
+  assert.equal(docker(['inspect','--format','{{.State.Running}}',failedIds[0]],{encoding:'utf8'}).trim(),'false');
+  assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',failedIds[0]],{encoding:'utf8'}).trim(),'none');
+  if(ci){
+    docker(['rm','-f',failedIds[0]]);
+    for(const suffix of ['_pgdata','_assets']){
+      const volume=rejected+suffix;
+      if(docker(['volume','inspect','--format','{{index .Labels "studio.recovery.id"}}',volume],{encoding:'utf8'}).trim()===rejected)
+        docker(['volume','rm',volume]);
+    }
+  }else console.log('Failed synthetic recovery namespace retained: '+rejected);
 });

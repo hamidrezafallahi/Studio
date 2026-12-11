@@ -549,3 +549,5 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **آزمون:** owner Windows Node 22.19.0 + age 1.2.1, 9/10, symlink EPERM during fixture; Linux prior 15/15. New CI pending.
 - **نتیجه:** partial self-review, not independent security sign-off. Linux deployment is destination; Windows full drill optional. No T05/master/production writes, no owner data.
 - **بعدی:** validate targeted CI, independent review, then registry and Linux deployment acceptance; no merge without owner.
+
+- F follow-up: 48810176783 capture succeeded, focused 16/17 due missing readdir import. Corrected fixture, use in-memory age identity, reject high-bit USTAR numeric fields; integration negatives prepared transactions and unprivileged restore of postgres-owned object. Fresh CI pending.

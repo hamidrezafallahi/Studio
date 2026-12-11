@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp,mkdir,readFile,writeFile,rm,unlink } from 'node:fs/promises';
+import { mkdtemp,mkdir,readFile,writeFile,rm,unlink,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable,Writable } from 'node:stream';
@@ -64,6 +64,7 @@ test('USTAR validator rejects traversal, symlinks, special modes, truncation and
     mutate(f.archive,h=>{h.fill(0,0,100);h.write('../escape');}),
     mutate(f.archive,h=>{h[156]=50;}),
     mutate(f.archive,h=>{h.write('0004755\0',100);}),
+    mutate(f.archive,h=>{h[124]|=0x80;}),
     f.archive.subarray(0,1536),
     Buffer.concat([f.archive,Buffer.alloc(512,65)])
   ];
@@ -80,9 +81,11 @@ test('second import pass rejects replacement encrypted to the same public recipi
     await decryptTo('database.dump',new Writable({write(_c,_e,cb){cb();}}));
   }),/Backup payload (length|integrity) mismatch/);
 });
-test('recovery identity is snapshotted before callback',async t=>{
+test('recovery identity stays in memory, no disk copy, and operator path is not reopened',async t=>{
   const f=await fixture(t);const o=await f.bundle();
   await withVerifiedBundle(o,async ({decryptTo})=>{
+    const snapshot=(await readdir(o.workspaceRoot)).find(n=>n.startsWith('studio-restore-verify-'));
+    assert.deepEqual((await readdir(join(o.workspaceRoot,snapshot))).sort(),['COMPLETE','assets.tar.age','database.dump.age','manifest.json.age']);
     await unlink(o.identity);
     const chunks=[];
     await decryptTo('database.dump',new Writable({write(c,_e,cb){chunks.push(c);cb();}}));

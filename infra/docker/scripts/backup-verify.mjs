@@ -2,10 +2,11 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, constants } from 'node:fs';
-import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { join, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { childExit } from './backup-encrypted.mjs';
 import { validateManifest } from './backup-manifest.mjs';
 import { payloadVerifier, verifyingStream } from './backup-payload.mjs';
@@ -37,10 +38,12 @@ function validateEnvelope(e,expected){
 }
 async function consume(dir,identity,name,fn){
   if(!['manifest.json','database.dump','assets.tar'].includes(name))throw new Error('Invalid encrypted payload name');
-  const child=spawn('age',['-d','-i',identity,join(dir,name+'.age')],{stdio:['ignore','pipe','ignore'],windowsHide:true});
-  const tasks=[childExit(child,'age decryption'),Promise.resolve().then(()=>fn(child.stdout))];
-  try {return (await Promise.all(tasks))[1];}
-  catch(e){child.stdout.destroy();child.kill();await Promise.allSettled(tasks);throw e;}
+  // age v1.2.1 supports -i - with ciphertext provided as a file argument.
+  // Never persist a second plaintext copy of the recovery identity.
+  const child=spawn('age',['-d','-i','-',join(dir,name+'.age')],{stdio:['pipe','pipe','ignore'],windowsHide:true});
+  const tasks=[childExit(child,'age decryption'),pipeline(Readable.from([identity]),child.stdin),Promise.resolve().then(()=>fn(child.stdout))];
+  try {return (await Promise.all(tasks))[2];}
+  catch(e){child.stdin.destroy();child.stdout.destroy();child.kill();await Promise.allSettled(tasks);throw e;}
 }
 async function readEnvelope(dir,identity){
   const data=await consume(dir,identity,'manifest.json',async stream=>{
@@ -71,26 +74,25 @@ export async function withVerifiedBundle(options,callback){
   }
   if(JSON.stringify((await readdir(src)).sort())!==JSON.stringify(names))throw new Error('Incomplete or unexpected backup files');
   const dir=await mkdtemp(join(root,'studio-restore-verify-'));
-  const identityCopy=join(dir,'recovery.identity');
+  let key;
   try{
-    const key=await readFile(identity);
-    try{
-    const lines=key.toString('ascii').split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
+    key=await readFile(identity);
+    if(key.length>64*1024||key.some(b=>b>127))throw new Error('Invalid recovery identity');
+    const lines=key.toString('ascii').split(/\r?\n/).filter(x=>x&&!x.startsWith('#'));
     if(lines.length!==1||!/^AGE-SECRET-KEY-1[023456789ACDEFGHJKLMNPQRSTUVWXYZ]{58}$/.test(lines[0]))
       throw new Error('Native age recovery identity required');
-      // Use the exact validated native identity, never reopen the operator path.
-      await writeFile(identityCopy,key,{flag:'wx',mode:0o600});
-    }finally{key.fill(0);}
+    // Keep the validated identity in process memory until all passes finish.
+    // No disk copy, environment variable or argv contains the key.
     for(const n of names){
       await regular(join(src,n),n==='COMPLETE'?64:n==='manifest.json.age'?2*1024*1024:undefined);
       await copyFile(join(src,n),join(dir,n),constants.COPYFILE_EXCL);
     }
     if(await readFile(join(dir,'COMPLETE'),'utf8')!=='studio-backup-v1\n')throw new Error('Incomplete backup');
     if(await sha256(join(dir,'manifest.json.age'))!==manifestSha256)throw new Error('Backup inventory digest mismatch');
-    const envelope=await readEnvelope(dir,identityCopy);
+    const envelope=await readEnvelope(dir,key);
     validateEnvelope(envelope,{sourceCommit,schemaVersion});
     for(const f of envelope.manifest.files){
-      await consume(dir,identityCopy,f.name,async stream=>{
+      await consume(dir,key,f.name,async stream=>{
         const verifier=payloadVerifier(f.name,f);
         for await(const chunk of stream)verifier.update(chunk);
         verifier.finish();
@@ -103,8 +105,8 @@ export async function withVerifiedBundle(options,callback){
     const decryptTo=(name,destination)=>{
       const f=expected.get(name);
       if(!f)throw new Error('Unsupported restore payload');
-      return consume(dir,identityCopy,name,stream=>pipeline(stream,verifyingStream(name,f),destination));
+      return consume(dir,key,name,stream=>pipeline(stream,verifyingStream(name,f),destination));
     };
     return await callback({envelope,decryptTo});
-  }finally{await rm(dir,{recursive:true,force:true});}
+  }finally{key?.fill(0);await rm(dir,{recursive:true,force:true});}
 }
