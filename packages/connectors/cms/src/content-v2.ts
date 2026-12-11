@@ -256,6 +256,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         if (!input.idempotency_key) return failed('VALIDATION_FAILED');
         const key = draftKey(ctx, input.idempotency_key);
         const access = await token(ctx, site);
+        await probe(ctx, site, access);
         const row = await get(ctx, site, '/api/content/v2/operations/' + key, access);
         const receipt = draftReceipt(row, site, key);
         return input.external_id && receipt.external_id !== input.external_id ? unknown() : receipt;

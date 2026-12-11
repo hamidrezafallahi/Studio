@@ -382,16 +382,16 @@ export default function ConnectionsPage() {
       if (addingContentV2) {
         config.client_id = form.client_id.trim();
       } else {
-      const paths = {
-        inspect_path: form.inspect_path,
-        draft_path: form.draft_path,
-        publish_path: form.publish_path,
-        status_path: form.status_path,
-      } as const;
-      for (const [key, value] of Object.entries(paths)) {
-        const trimmed = value.trim();
-        if (trimmed) config[key] = trimmed;
-      }
+        const paths = {
+          inspect_path: form.inspect_path,
+          draft_path: form.draft_path,
+          publish_path: form.publish_path,
+          status_path: form.status_path,
+        } as const;
+        for (const [key, value] of Object.entries(paths)) {
+          const trimmed = value.trim();
+          if (trimmed) config[key] = trimmed;
+        }
       }
     } else if (addingZernio) {
       config.credential_source = 'vault';
@@ -494,7 +494,7 @@ export default function ConnectionsPage() {
         footer={
           <>
             <Button disabled={create.pending} onClick={closeDialog}>انصراف</Button>
-            <Button variant="primary" pending={create.pending} disabled={requiresKey && !form.secret.trim()} onClick={() => void create.run()}>
+            <Button variant="primary" pending={create.pending} disabled={(requiresKey && !form.secret.trim()) || (addingCms && !form.base_url.trim()) || (addingContentV2 && !form.client_id.trim())} onClick={() => void create.run()}>
               افزودن و آزمون
             </Button>
           </>
