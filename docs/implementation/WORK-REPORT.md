@@ -535,3 +535,10 @@ Owner rebuilt both runtime and dashboard images successfully in 54.8s after the 
 - **نتیجه:** partial / in_progress; branch infra/t04.2-backup-restore, PR #5 draft. Commit is revision containing this entry. No master/production/T05 writes.
 - **مانع:** final CI, owner-side Windows/native drill and evidence, independent security review, inventory/retention/key custody; real data restore and cutover are separate authorization gates.
 - **بعدی:** validate E CI, then owner preflight step-by-step. No merge or deploy.
+
+### 2026-12-11 — ChatGPT / GitHub connector — T04.2E CI closure
+- **هدف:** record exact tested revision and final evidence.
+- **فایل‌ها:** documentation only (progress, work report, T04 plan, evidence).
+- **آزمون:** run 48806885068, code SHA 2151ed2, 15/15, 0 fail/skip; capture 1583ms, restore 2273ms (synthetic only). Both job logs verified. No rerun required for unchanged code; latest evidence-only revision does not itself claim a new CI run.
+- **نتیجه:** implementation and synthetic CI complete, T04.2 in_progress; PR #5 draft, no merge. Owner Windows drill, independent security review, real data/off-host recovery, key custody and retention approval still pending.
+- **بعدی:** owner local preflight and synthetic test, no existing volume or key changes, no app activation.
