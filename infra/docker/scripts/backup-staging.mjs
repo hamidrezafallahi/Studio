@@ -1,10 +1,9 @@
 // Local, explicitly quiesced T04 staging source only. Never stops or starts services.
-import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { createDockerRunner,assertLocalDocker,CLEANUP_TIMEOUT } from './backup-docker.mjs';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { childExit, writeEncryptedBackup } from './backup-encrypted.mjs';
+import { writeEncryptedBackup } from './backup-encrypted.mjs';
 import { payloadVerifier } from './backup-payload.mjs';
 import { privateRoot } from './backup-private-root.mjs';
 import { approvedRecipient, inventoryCandidate } from './backup-trust.mjs';
@@ -13,33 +12,23 @@ import { startFence, TABLES_SQL } from './backup-fence.mjs';
 import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
 import { randomBytes } from 'node:crypto';
 
-const exec = promisify(execFile);
 const allowed = /^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/;
 const sha = /^[a-f0-9]{40}$/;
 const image = /^sha256:[a-f0-9]{64}$/;
-async function docker(args) {
-  try {
-    return (await exec('docker', args, { maxBuffer: 1024 * 1024, timeout: 30000, windowsHide: true })).stdout.trim();
-  } catch { throw new Error('Docker inspection or PostgreSQL query failed'); }
-}
-function streamDocker(args,signal) {
-  const p = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], signal,killSignal:'SIGKILL', windowsHide: true });
-  return { stream: p.stdout, done: childExit(p, 'backup capture'), cancel: () => p.kill('SIGKILL') };
+function streamDocker(docker,args) {
+  const p=docker.launch(args,{stream:true});
+  return {stream:p.child.stdout,done:p.done,cancel:p.cancel};
 }
 function inside(parent, child) {
   const p = relative(parent, child);
   return p === '' || (!isAbsolute(p) && p !== '..' && !p.startsWith('..' + sep));
 }
-async function localDocker() {
-  if (process.env.DOCKER_HOST || process.env.DOCKER_CONTEXT) throw new Error('Explicit Docker host/context overrides are not allowed');
-  const endpoint = JSON.parse(await docker(['context','inspect','--format','{{json .Endpoints.docker.Host}}']));
-  if (typeof endpoint !== 'string' || !/^(?:unix:\/\/|npipe:\/\/)/.test(endpoint)) throw new Error('Local Docker endpoint required');
-}
 const inspectFormat = '{"id":{{json .Id}},"image":{{json .Image}},"status":{{json .State.Status}},"exit":{{json .State.ExitCode}},"oom":{{json .State.OOMKilled}},"started":{{json .State.StartedAt}},"finished":{{json .State.FinishedAt}},"restarts":{{json .RestartCount}},"mounts":{{json .Mounts}},"service":{{json (index .Config.Labels "com.docker.compose.service")}}}';
-async function inspectProject(project) {
+async function inspectProject(docker,project) {
   const ids = (await docker(['ps','-aq','--no-trunc','--filter','label=com.docker.compose.project='+project])).split(/\s+/).filter(Boolean);
   if (!ids.length || ids.some(id => !/^[a-f0-9]{64}$/.test(id))) throw new Error('Source project not found');
-  const all = await Promise.all(ids.map(async id => JSON.parse(await docker(['inspect','--format',inspectFormat,id]))));
+  const all=[];
+  for(const id of ids)all.push(JSON.parse(await docker(['inspect','--format',inspectFormat,id])));
   const service = name => {
     const matches = all.filter(c => c.service === name);
     if (matches.length !== 1) throw new Error('Expected exactly one ' + name + ' container');
@@ -76,11 +65,12 @@ async function inspectProject(project) {
   return { pg: pg.id, api: api.id, worker: worker.id, runtime_image_id: api.image, postgres_image_id: pg.image, volume, pgdata,
     lifecycle: all.map(c=>({id:c.id,status:c.status,started:c.started,finished:c.finished,restarts:c.restarts})).sort((a,b)=>a.id.localeCompare(b.id)) };
 }
-async function query(pg, sql) {
+async function queryDocker(docker,pg, sql) {
   return docker(['exec','--user','postgres',pg,'psql','-X','-w','-U','postgres','-d','studio','-At','-v','ON_ERROR_STOP=1','-c',sql]);
 }
-async function snapshot(project,fencePid='0') {
-  const s = await inspectProject(project);
+async function snapshot(docker,project,fencePid='0') {
+  const query=(pg,sql)=>queryDocker(docker,pg,sql);
+  const s = await inspectProject(docker,project);
   if (await query(s.pg, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND pid<>"+fencePid) !== '0')
     throw new Error('Database has other sessions; exclusive maintenance required');
   if (await query(s.pg, "SELECT count(*) FROM pg_prepared_xacts WHERE database=current_database()") !== '0')
@@ -107,13 +97,17 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     const secrets = await realpath(process.env.STUDIO_SECRETS_DIR);
     if (inside(secrets,parent) || inside(parent,secrets)) throw new Error('Backup and secret directories must be separate');
   }
-  await localDocker();
-  const initial = await snapshot(project);
+  let uncertain=false;
+  const docker=createDockerRunner(signal,{timeoutMs:30000,onUncertain:()=>{uncertain=true;}});
+  const query=(pg,sql)=>queryDocker(docker,pg,sql);
+  await assertLocalDocker(docker);
+  const initial = await snapshot(docker,project);
   if(initial.migrations.at(-1).version!=='0007')throw new Error('Asset and security contract requires reviewed schema 0007');
   const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
   const label='studio.capture.id='+helper;
-  const fence=await startFence(initial.pg,initial.tables,signal,helper+'-fence');
+  let fence;
   try{
+  fence=await startFence(initial.pg,initial.tables,signal,helper+'-fence',docker);
   const dbBytes=parseBytes(await query(initial.pg,'SELECT pg_database_size(current_database())'));
   if(dbBytes>MAX_PAYLOAD)throw new Error('Database exceeds reviewed staging capacity');
   const assetEstimate=parseBytes((await docker(['run','--rm','--pull=never','--name',helper,'--label',label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','--mount','type=volume,source='+initial.volume+',target=/assets,readonly,volume-nocopy','--entrypoint','/usr/bin/du',initial.runtime_image_id,'-sb','/assets'])).split(/\s+/)[0]);
@@ -122,7 +116,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   const verifyQuiescence = async () => {
     signal.throwIfAborted();
     await fence.check();
-    if (JSON.stringify(await snapshot(project,fence.pid)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
+    if (JSON.stringify(await snapshot(docker,project,fence.pid)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
   };
   await verifyQuiescence();
   const rows=await collectAssetRows(query,initial.pg);
@@ -140,11 +134,11 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   const source = async name => {
     await verifyQuiescence();
     const validator=payloadVerifier(name);
-    if (name === 'database.dump') return {...streamDocker(['exec','--user','postgres',initial.pg,
-      'pg_dump','-w','-U','postgres','-d','dbname=studio application_name='+helper+'-dump','--format=custom','--snapshot='+fence.snapshot],signal),validator};
+    if (name === 'database.dump') return {...streamDocker(docker,['exec','--user','postgres',initial.pg,
+      'pg_dump','-w','-U','postgres','-d','dbname=studio application_name='+helper+'-dump','--format=custom','--snapshot='+fence.snapshot]),validator};
     if (name !== 'assets.tar') throw new Error('Unsupported payload');
     const assets=assetArchiveVerifier(rows);
-    return {...streamDocker(tarArgs,signal),validator:{
+    return {...streamDocker(docker,tarArgs),validator:{
       update(chunk){validator.update(chunk);assets.update(chunk);},
       finish(){validator.finish();capturedAssets=assets.finish();}
     }};
@@ -152,7 +146,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   const verifyFinal=async()=>{
     await verifyQuiescence();
     if(!capturedAssets)return;
-    const scan=streamDocker(tarArgs,signal),validator=assetArchiveVerifier(rows);
+    const scan=streamDocker(docker,tarArgs),validator=assetArchiveVerifier(rows);
     try{
       await Promise.all([scan.done,(async()=>{for await(const chunk of scan.stream)validator.update(chunk);})()]);
       const again=validator.finish();
@@ -162,12 +156,22 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   };
   return await writeEncryptedBackup({ root: parent, recipient, metadata, capture, source, verifyQuiescence:verifyFinal,signal });
   }finally{
-    // A killed Docker CLI may leave a container alive. Only stop our labelled helper.
-    try{if(await docker(['inspect','--format','{{index .Config.Labels "studio.capture.id"}}',helper])===helper)await docker(['stop','--time','5',helper]);}catch{}
-    await fence.close();
-    // The local Docker CLI can exit before a server-side backend does. Only
-    // terminate exact random application names owned by this invocation.
-    try{await query(initial.pg,"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres' AND application_name IN ('"+helper+"-fence','"+helper+"-dump')");}catch{}
+    // Never use the cancelled main signal for cleanup. Uncertain daemon
+    // mutation still requires operator inspection, even after a clean scan.
+    const cleanup=createDockerRunner(abortDeadline(undefined,CLEANUP_TIMEOUT),{timeoutMs:30000,onUncertain:()=>{uncertain=true;}});
+    try{
+      await fence?.close();
+      const names=(await cleanup(['ps','-a','--filter','label='+label,'--format','{{.Names}}'])).split(/\s+/).filter(Boolean);
+      if(names.some(n=>n!==helper))throw new Error('Unexpected capture helper');
+      if(names.length){
+        if(await cleanup(['inspect','--format','{{index .Config.Labels "studio.capture.id"}}',helper])!==helper)throw new Error('Unexpected capture helper ownership');
+        await cleanup(['stop','--time','5',helper]);
+      }
+      await queryDocker(cleanup,initial.pg,"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres' AND application_name IN ('"+helper+"-fence','"+helper+"-dump')");
+      if(await cleanup(['ps','-q','--filter','label='+label])||await queryDocker(cleanup,initial.pg,"SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('"+helper+"-fence','"+helper+"-dump')")!=='0')
+        throw new Error('Capture cleanup not verified');
+    }catch{uncertain=true;}
+    if(uncertain)throw new Error('Capture daemon/cleanup outcome uncertain; maintain fence procedure and inspect namespace '+helper+' before accepting backup or resuming writers');
 
   }
 }

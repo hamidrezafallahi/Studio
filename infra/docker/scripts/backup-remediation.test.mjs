@@ -50,7 +50,7 @@ test('durable recovery journal starts unverified and namespace stop rejects wron
   assert.equal(stopped.state,'QUARANTINED_STOPPED');
   assert.equal(stopped.verification,'STRUCTURAL_RESTORE_VERIFIED');
   let stops=0;
-  const fake=async args=>{if(args[0]==='ps')return 'c'.repeat(64);if(args[0]==='inspect')return JSON.stringify({name:'/studio-t04-worker',label:project,network:'none',restart:'no'});if(args[0]==='stop')stops++;};
+  const fake=async args=>{if(args[0]==='ps')return args.includes('{{.ID}} {{.Names}}')?'c'.repeat(64)+' '+project+'-postgres':'c'.repeat(64);if(args[0]==='inspect')return JSON.stringify({name:'/studio-t04-worker',label:project,network:'none',restart:'no'});if(args[0]==='stop')stops++;};
   await assert.rejects(stopRecoveryNamespace(fake,project),/Unexpected recovery namespace/);
   assert.equal(stops,0);
   assert.equal(normalizeSchema('x\n\\restrict abc\nGRANT SELECT;\n\\unrestrict abc'),'x\nGRANT SELECT;');

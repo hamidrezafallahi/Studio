@@ -5,11 +5,8 @@ import { createHash } from 'node:crypto';
 import { readdir,readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
-import { childExit } from './backup-encrypted.mjs';
-import { abortDeadline } from './backup-limits.mjs';
 
 const migrationDir=fileURLToPath(new URL('../../../packages/data/migrations/',import.meta.url));
 const reference='studio_recovery_reference';
@@ -21,11 +18,12 @@ SELECT json_build_object('owner',pg_get_userbyid(datdba),'allowconn',datallowcon
 export function normalizeSchema(text){
   return text.replaceAll('\r\n','\n').split('\n').filter(l=>!/^\\(?:un)?restrict [A-Za-z0-9]+$/.test(l)).join('\n').trim();
 }
-async function referenceSql(pg,sql,signal){
-  const child=spawn('docker',['exec','-i','--user','postgres',pg,'psql','-X','-q','-w','-U','postgres','-d',reference,'-v','ON_ERROR_STOP=1'],
-    {stdio:['pipe','ignore','ignore'],signal:abortDeadline(signal,120000),killSignal:'SIGKILL'});
-  const tasks=[childExit(child,'reference schema migration'),pipeline(Readable.from([Buffer.from(sql)]),child.stdin,{signal})];
-  try{await Promise.all(tasks);}catch(e){child.kill('SIGKILL');await Promise.allSettled(tasks);throw e;}
+async function referenceSql(docker,pg,sql,signal){
+  const proc=docker.launch(['exec','-i','--user','postgres',pg,'psql','-X','-q','-w','-U','postgres','-d',reference,'-v','ON_ERROR_STOP=1'],
+    {stdio:['pipe','ignore','ignore']});
+  const child=proc.child;
+  const tasks=[proc.done,pipeline(Readable.from([Buffer.from(sql)]),child.stdin,{signal})];
+  try{await Promise.all(tasks);}catch(e){proc.cancel();await Promise.allSettled(tasks);throw e;}
 }
 export async function assertReviewedSchema({pg,query,docker,migrations,signal}){
   const names=(await readdir(migrationDir)).filter(n=>/^\d{4}_[a-z0-9_]+\.sql$/.test(n)).sort();
@@ -38,14 +36,15 @@ export async function assertReviewedSchema({pg,query,docker,migrations,signal}){
     throw new Error('Recovery migration history differs from reviewed checkout');
   signal.throwIfAborted();
   await query(pg,"CREATE DATABASE "+reference+" OWNER studio_migrator TEMPLATE template0 ENCODING 'UTF8'",'postgres');
-  try{
+  {
     await query(pg,'REVOKE ALL ON DATABASE '+reference+' FROM PUBLIC; GRANT CONNECT ON DATABASE '+reference+' TO studio_app;','postgres');
-    await referenceSql(pg,'SET ROLE studio_migrator; CREATE TABLE schema_migrations(version text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now());',signal);
-    for(const script of scripts)await referenceSql(pg,'SET ROLE studio_migrator; BEGIN;\n'+script.sql+'\nCOMMIT;',signal);
+    await referenceSql(docker,pg,'SET ROLE studio_migrator; CREATE TABLE schema_migrations(version text PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now());',signal);
+    for(const script of scripts)await referenceSql(docker,pg,'SET ROLE studio_migrator; BEGIN;\n'+script.sql+'\nCOMMIT;',signal);
     const schema=db=>docker(['exec','--user','postgres',pg,'pg_dump','--no-password','-U','postgres','--schema-only','--format=plain','--dbname='+db]);
-    const [actual,expected]=await Promise.all([schema('studio'),schema(reference)]);
+    const actual=await schema('studio'),expected=await schema(reference);
     if(normalizeSchema(actual)!==normalizeSchema(expected))throw new Error('Restored schema/ACL/ownership/RLS differs from reviewed migrations');
-    const [actualAcl,expectedAcl]=await Promise.all([query(pg,dbAclSql,'studio'),query(pg,dbAclSql,reference)]);
+    const actualAcl=await query(pg,dbAclSql,'studio'),expectedAcl=await query(pg,dbAclSql,reference);
     if(actualAcl!==expectedAcl)throw new Error('Restored database ownership or ACL differs from reviewed migrations');
-  }finally{await query(pg,'DROP DATABASE '+reference,'postgres');}
+  }
+  await query(pg,'DROP DATABASE '+reference,'postgres');
 }

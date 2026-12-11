@@ -34,7 +34,7 @@ test('real age roundtrip, no plaintext on backup storage, manifest binds payload
     await writeFile(join(plain,name),decrypt(name));
   }
   await verifyManifest(plain,envelope.manifest,expected);
-  assert.equal(envelope.bundle_version,1);
+  assert.equal(envelope.bundle_version,2);
 });
 test('wrong identity, corruption and truncation fail age decryption',async t=>{
   const f=await fixture(t); const dir=await writeEncryptedBackup(f.options);

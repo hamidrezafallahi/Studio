@@ -126,3 +126,20 @@ test('wrong native recovery identity fails approved recipient check',async t=>{
   execFileSync('age-keygen',['-o',wrong],{stdio:['ignore','ignore','pipe']});
   await assert.rejects(withVerifiedBundle({...o,identity:wrong},()=>assert.fail('callback reached')),/approved fingerprint/);
 });
+
+test('legacy v1 marker, inventory and authenticated envelope cannot be restored',async t=>{
+  const f=await fixture(t);const o=await f.bundle();
+  const never=()=>assert.fail('callback reached');
+  const inventory={...o.inventory,version:1};
+  await assert.rejects(withVerifiedBundle({...o,inventory,inventoryPin:inventoryDigest(inventory)},never),/inventory/);
+  const p=join(o.bundle,'manifest.json.age');
+  const envelope=JSON.parse(execFileSync('age',['-d','-i',f.identity,p]));
+  envelope.bundle_version=1;
+  const old=execFileSync('age',['-e','-r',f.recipient],{input:JSON.stringify(envelope)});
+  await writeFile(p,old);
+  const {record,pin}=await inventoryCandidate(o.bundle,{sourceCommit,schemaVersion,recipientPin:o.recipientPin,custodyId:'synthetic'});
+  await assert.rejects(withVerifiedBundle({...o,inventory:record,inventoryPin:pin,manifestSha256:record.manifest_sha256},never),/envelope version/);
+  await writeFile(join(o.bundle,'COMPLETE'),'studio-backup-v1\n');
+  await assert.rejects(inventoryCandidate(o.bundle,{sourceCommit,schemaVersion,recipientPin:o.recipientPin,custodyId:'synthetic'}),/Incomplete/);
+  await assert.rejects(withVerifiedBundle({...o,inventory:record,inventoryPin:pin,manifestSha256:record.manifest_sha256},never),/Incomplete/);
+});

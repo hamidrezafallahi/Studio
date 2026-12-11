@@ -6,18 +6,15 @@ import { mkdir, open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { BUNDLE_VERSION, COMPLETE_MARKER } from './backup-format.mjs';
 import { validateManifest } from './backup-manifest.mjs';
 import { privateRoot } from './backup-private-root.mjs';
+import { childExit } from './backup-docker.mjs';
+export { childExit } from './backup-docker.mjs';
 import { MAX_PAYLOAD, checkSize, requireCapacity, abortDeadline } from './backup-limits.mjs';
 
 export const recipientPattern = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
 const files = ['database.dump', 'assets.tar'];
-export function childExit(child, name) {
-  return new Promise((resolve, reject) => {
-    child.once('error', () => reject(new Error(name + ' could not start')));
-    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(name + ' failed')));
-  });
-}
 async function syncFile(path) {
   const fd = await open(path, 'r+');
   try { await fd.sync(); } finally { await fd.close(); }
@@ -92,13 +89,14 @@ export async function writeEncryptedBackup({ root, recipient, metadata, capture,
     await verifyQuiescence();
     const manifest = { format_version: 1, metadata, files: entries };
     validateManifest(manifest);
-    await encrypt(dir, 'manifest.json', recipient, bufferSource(JSON.stringify({ bundle_version: 1, manifest, capture })),signal,1024n**2n);
+    await encrypt(dir, 'manifest.json', recipient, bufferSource(JSON.stringify({ bundle_version: BUNDLE_VERSION, manifest, capture })),signal,1024n**2n);
     signal.throwIfAborted();
     // A directory without this marker is NEVER restorable. The marker is not a signature.
     const marker = await open(join(dir, 'COMPLETE'), 'wx', 0o600);
-    try { await marker.writeFile('studio-backup-v1\n'); await marker.sync(); } finally { await marker.close(); }
+    try { await marker.writeFile(COMPLETE_MARKER); await marker.sync(); } finally { await marker.close(); }
     await syncDirectory(dir);
     await syncDirectory(parent);
+    signal.throwIfAborted();
     return dir;
   } catch (error) {
     // Only the directory exclusively created by this invocation is removed.

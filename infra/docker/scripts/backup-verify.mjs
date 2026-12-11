@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { childExit } from './backup-encrypted.mjs';
+import { BUNDLE_VERSION, COMPLETE_MARKER } from './backup-format.mjs';
 import { validateManifest } from './backup-manifest.mjs';
 import { payloadVerifier, verifyingStream } from './backup-payload.mjs';
 import { privateRoot } from './backup-private-root.mjs';
@@ -18,7 +19,7 @@ const hex=/^[a-f0-9]{64}$/;
 const exact=(v,ks)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
 function inside(parent,child){const p=relative(parent,child);return p===''||(!isAbsolute(p)&&p!=='..'&&!p.startsWith('..'+sep));}
 function validateEnvelope(e,expected){
-  if(!exact(e,['bundle_version','manifest','capture'])||e.bundle_version!==1)throw new Error('Invalid backup envelope');
+  if(!exact(e,['bundle_version','manifest','capture'])||e.bundle_version!==BUNDLE_VERSION)throw new Error('Unsupported or invalid backup envelope version');
   validateManifest(e.manifest);
   const m=e.manifest.metadata,c=e.capture;
   if(m.source_commit!==expected.sourceCommit||m.schema_version!==expected.schemaVersion)throw new Error('Unexpected backup revision or schema');
@@ -104,7 +105,7 @@ export async function withVerifiedBundle(options,callback){
         if(count!==f.before.size)throw new Error('Backup input truncated');
       }finally{await f.h.close();}
     }
-    if((await readStable(join(snapshotDir.path,'COMPLETE'),64n)).toString('utf8')!=='studio-backup-v1\n')throw new Error('Incomplete backup');
+    if((await readStable(join(snapshotDir.path,'COMPLETE'),64n)).toString('utf8')!==COMPLETE_MARKER)throw new Error('Incomplete backup');
     const envelope=await readEnvelope(snapshotDir.path,key,signal,manifestSha256);
     validateEnvelope(envelope,{sourceCommit,schemaVersion,recipientPin,custodyId:inventory.custody_id});
     for(const f of envelope.manifest.files){
@@ -124,6 +125,7 @@ export async function withVerifiedBundle(options,callback){
       if(!f)throw new Error('Unsupported restore payload');
       return consume(snapshotDir.path,key,name,stream=>pipeline(stream,verifyingStream(name,f),destination,{signal}),signal);
     };
+    signal.throwIfAborted();
     return await callback({envelope,decryptTo});
   }finally{key?.fill(0);await sourceDir.h.close();await snapshotDir?.h.close();if(dir)await rm(dir,{recursive:true,force:true});}
 }
