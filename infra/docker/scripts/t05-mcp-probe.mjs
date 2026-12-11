@@ -25,6 +25,17 @@ const transport = async (url, init = {}) => {
   }
   return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000), ...(init.signal ? [init.signal] : [])]) });
 };
+// Only fixed OAuth error codes and numeric HTTP statuses may reach CI logs.
+const knownOAuthErrors = new Set(['invalid_request', 'invalid_client', 'invalid_grant',
+  'unauthorized_client', 'unsupported_grant_type', 'invalid_scope', 'invalid_target',
+  'server_error', 'temporarily_unavailable', 'access_denied']);
+const oauthResult = async (label, response) => {
+  let payload;
+  try { payload = await response.json(); } catch { payload = null; }
+  const code = knownOAuthErrors.has(payload?.error) ? payload.error : 'none-or-unrecognized';
+  console.log('T05 OAuth ' + label + ': HTTP ' + response.status + ', code=' + code);
+  return { payload, code };
+};
 let stage = 'readiness', session;
 try {
   assert.ok((await transport('http://api:4310/readyz')).ok);
@@ -38,15 +49,22 @@ try {
   const anonymous = await transport(resource, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(anonymous.status, 401);
-  stage = 'OAuth';
+  stage = 'OAuth secret mount';
   const secret = (await readFile('/run/secrets/luca_reader', 'utf8')).trim();
+  assert.match(secret, /^[a-f0-9]{64}$/);
   const token = scope => transport(issuer + 'token', { method: 'POST', headers: {'content-type':'application/x-www-form-urlencoded'},
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: secret, scope, resource }) });
-  assert.ok(!(await token('articles.read articles.publish')).ok);
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: secret, scope, resource }).toString() });
+  stage = 'OAuth reader exchange';
   const response = await token('articles.read');
-  assert.ok(response.ok);
-  const authResult = await response.json();
-  assert.ok(typeof authResult.access_token === 'string' && authResult.access_token.length > 0 && !authResult.refresh_token);
+  const { payload: authResult } = await oauthResult('reader', response);
+  assert.equal(response.status, 200);
+  stage = 'OAuth reader token shape';
+  assert.ok(authResult && typeof authResult.access_token === 'string' && authResult.access_token.length > 0 && !authResult.refresh_token);
+  stage = 'OAuth excess scope denial';
+  const denied = await token('articles.read articles.publish');
+  const { payload: denial, code } = await oauthResult('excess scope', denied);
+  assert.ok([400, 403].includes(denied.status) && ['invalid_scope', 'invalid_request', 'unauthorized_client'].includes(code));
+  assert.ok(denial && !denial.access_token && !denial.refresh_token);
   stage = 'SDK discovery';
   session = await createSdkContentMcpSession({ resource, signal,
     fetch: resourceOnlyMcpFetch(resource, authResult.access_token, transport, signal) });
