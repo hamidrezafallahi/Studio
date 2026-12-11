@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       node-image: ${{ steps.resolve.outputs.image }}
+      debian-image: ${{ steps.resolve.outputs.debian }}
     steps:
       - name: Resolve exact reviewed comparative Trixie base for both candidates
         id: resolve
@@ -38,6 +39,11 @@ jobs:
           [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
           printf 'image=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           echo "Candidate base: $BASE"
+          docker pull --platform linux/amd64 debian:trixie-slim
+          DEBIAN=$(docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim)
+          [[ "$DEBIAN" =~ ^(docker.io/library/)?debian@sha256:[a-f0-9]{64}$ ]]
+          printf 'debian=%s\n' "$DEBIAN" >> "$GITHUB_OUTPUT"
+          echo "Clean candidate base: $DEBIAN"
   registry-contract:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -69,6 +75,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE: ${{ needs.registry-base.outputs.node-image }}
+          DEBIAN: ${{ needs.registry-base.outputs.debian-image }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/registry-evidence"
@@ -76,11 +83,13 @@ jobs:
           docker version > "$E/docker-version.txt"
           docker buildx version > "$E/buildx-version.txt"
           [[ "$BASE" =~ ^(docker.io/library/)?node@sha256:[a-f0-9]{64}$ ]]
+          [[ "$DEBIAN" =~ ^(docker.io/library/)?debian@sha256:[a-f0-9]{64}$ ]]
           REV=$(git rev-parse HEAD)
           VERSION=$(node -p "require('./package.json').version")
           printf 'checkout=%s\npr_head=%s\nbase=%s\nplatform=linux/amd64\nversion=%s\n' "$REV" "$PR_HEAD" "$BASE" "$VERSION" > "$E/source.txt"
+          printf 'final_base=%s\nfinal_stage=minimal-final-base\n' "$DEBIAN" >> "$E/source.txt"
           docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
-            --target "$TARGET" --build-arg "NODE_IMAGE=$BASE" \
+            --target "$TARGET" --build-arg "NODE_IMAGE=$BASE" --build-arg "DEBIAN_IMAGE=$DEBIAN" --build-arg FINAL_BASE_STAGE=minimal-final-base \
             --label "org.opencontainers.image.revision=$REV" --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.source=https://github.com/hamidrezafallahi/Studio" \
             --metadata-file "$E/build.json" --tag "studio-$TARGET:registry-ci" -f infra/docker/Dockerfile .
@@ -104,6 +113,29 @@ jobs:
             docker run --rm --network none --entrypoint node "$IMAGE" -e 'if(!require("node:fs").existsSync("apps/dashboard/server.js"))process.exit(1)'
             docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$IMAGE" --input-type=module - < infra/docker/scripts/registry-dashboard-smoke.mjs
           fi
+      - name: Record actual dependency and linkage evidence (read-only)
+        env:
+          TARGET: ${{ matrix.target }}
+          BASE: ${{ needs.registry-base.outputs.node-image }}
+        run: |
+          set -euo pipefail
+          IMAGE="studio-$TARGET:registry-ci"
+          E="$RUNNER_TEMP/registry-evidence"
+          docker pull --platform linux/amd64 "$BASE"
+          docker run --rm --network none --entrypoint sha256sum "$BASE" /usr/local/bin/node > "$E/node-source.sha256"
+          docker run --rm --network none --entrypoint sha256sum "$IMAGE" /usr/local/bin/node > "$E/node-final.sha256"
+          cmp "$E/node-source.sha256" "$E/node-final.sha256"
+          docker run --rm --network none --entrypoint dpkg-query "$IMAGE" -W -f='${binary:Package}\t${source:Package}\t${Version}\t${Essential}\t${Priority}\t${Depends}\t${Pre-Depends}\n' > "$E/dependency-inventory.tsv"
+          docker run --rm --network none --entrypoint ldd "$IMAGE" /usr/local/bin/node > "$E/node-linkage.txt"
+          if [ "$TARGET" = runtime ]; then
+            docker run --rm --network none --entrypoint ldd "$IMAGE" /usr/bin/ffmpeg /usr/bin/ffprobe /usr/lib/chromium/chromium > "$E/media-linkage.txt"
+            for package in libmbedcrypto16 libxml2; do
+              docker run --rm --network none --read-only --entrypoint /usr/bin/apt-cache "$IMAGE" rdepends --installed "$package" > "$E/reverse-$package.txt"
+              # APT simulation only: no installed package removed or changed.
+              docker run --rm --network none --read-only --entrypoint /usr/bin/apt-get "$IMAGE" -s purge "$package" > "$E/purge-simulation-$package.txt"
+            done
+          fi
+          if grep -F 'not found' "$E/"*linkage.txt; then exit 1; fi
       - name: Install checksum-pinned scanner
         run: |
           set -euo pipefail
