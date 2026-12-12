@@ -7,7 +7,7 @@ umask 077
 studio="$(cd "$(dirname "$0")/../../.." && pwd -P)"
 export T05_LUCA_ROOT="$(cd "$1" && pwd -P)"
 [[ "$studio" != "$T05_LUCA_ROOT" ]]
-[[ "$(git -C "$T05_LUCA_ROOT" rev-parse HEAD)" == 954bdc79f9a82420df64babbb9ec9d76dc887c9b ]] || { echo 'Luca pin mismatch' >&2; exit 1; }
+[[ "$(git -C "$T05_LUCA_ROOT" rev-parse HEAD)" == 0dc5e84db4134216e356b795d4a941e95d485611 ]] || { echo 'Luca pin mismatch' >&2; exit 1; }
 for root in "$studio" "$T05_LUCA_ROOT"; do
   [[ -z "$(git -C "$root" status --porcelain)" ]] || { echo 'Use a clean checkout' >&2; exit 1; }
 done

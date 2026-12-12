@@ -54,12 +54,12 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init luca
           git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
-          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin 954bdc79f9a82420df64babbb9ec9d76dc887c9b
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin 0dc5e84db4134216e356b795d4a941e95d485611
           git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
       - name: Verify pinned revisions
         run: |
           test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          test "$(git -C luca rev-parse HEAD)" = "954bdc79f9a82420df64babbb9ec9d76dc887c9b"
+          test "$(git -C luca rev-parse HEAD)" = "0dc5e84db4134216e356b795d4a941e95d485611"
           git -C studio rev-parse HEAD
           git -C luca rev-parse HEAD
       - uses: actions/setup-node@v4
