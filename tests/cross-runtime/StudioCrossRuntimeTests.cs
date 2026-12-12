@@ -3,6 +3,7 @@ using Api.Security;
 using Application.Capabilities.Content;
 using Application.Capabilities.Catalog;
 using OnlineShop.Domain.Interfaces;
+using Domain.Interfaces;
 using Microsoft.AspNetCore.Http;
 using System.Collections.Concurrent;
 using static OpenIddict.Abstractions.OpenIddictConstants;
