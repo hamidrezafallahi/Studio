@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
   StudioError,
   isStudioError,
   type ActionState,
+  type ArticlePublishBinding,
   type ApprovalView,
   type CompleteManualTaskBody,
   type ConnectorResult,
@@ -26,6 +28,8 @@ import {
 } from '@studio/contracts';
 import {
   assetRepo,
+  brandRepo,
+  identityRepo,
   connectionRepo,
   contentRepo,
   executionRepo,
@@ -84,6 +88,8 @@ export function actionTypeFor(format: ContentFormat): string {
 export interface ExecutionFaults {
   /** فقط برای آزمون crash: پس از پاسخ ارائه‌دهنده و پیش از ثبت نتیجه پرتاب می‌شود. */
   afterSend?: (intentId: string) => void;
+  /** Internal test seam: all signed authorization locks are held; never supplied by a caller or provider. */
+  beforeArticleSign?: (intentId: string) => Promise<void>;
 }
 
 const SYSTEM_ACTOR = { type: 'system' as const, id: 'worker', role: 'service' as const };
@@ -235,6 +241,103 @@ export function createExecutionService(
       await connectionRepo.mergeConnectionConfig(tx, fresh.id, { live_verified_actions: current });
     });
     await connections.refreshCapabilities(call, connection.id);
+  }
+
+  function isContentV2(row: ConnectionRow): boolean {
+    return row.provider === 'cms' && isSignedContentProtocol(row.config['protocol']);
+  }
+
+  function contentAuthority(row: ConnectionRow) {
+    if (!isContentV2(row) || typeof row.config['base_url'] !== 'string' || typeof row.config['client_id'] !== 'string') return null;
+    try {
+      const origin = new URL(row.config['base_url']).origin;
+      const resource = row.config['protocol'] === CONTENT_MCP_PROFILE ? origin + MCP_RESOURCE_PATH : undefined;
+      return readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+    }
+    catch { return null; }
+  }
+
+  function destinationBinding(row: ConnectionRow): string | null {
+    const authority = contentAuthority(row);
+    return authority ? hashObject({ id: row.id, origin: authority.origin, client_id: authority.client_id,
+      public_origin: authority.public_origin, key_id: authority.key_id, secret_ref: row.secret_ref,
+      ...(authority.resource ? { profile: CONTENT_MCP_PROFILE, resource: authority.resource } : {}) }) : null;
+  }
+
+  function articleOperation(intent: IntentRow) {
+    return { intent_id: intent.id, content_id: intent.content_id, revision: intent.content_revision, content_hash: intent.payload_hash };
+  }
+
+  async function authorizeArticle(call: BrandCall, original: IntentRow, binding: ArticlePublishBinding) {
+    // The local authorization linearization point is the durable transaction commit.
+    // All mutable authorization rows are locked before reading their values. Parent
+    // FOR UPDATE locks also conflict with the FK key-share locks of new immutable
+    // policy/revision/approval rows. No remote I/O in this transaction.
+    return deps.db.tenant(scopeOf(call), async tx => {
+      await tx.query("SET LOCAL lock_timeout = '10s'");
+      const intent = await executionRepo.getIntent(tx, original.id, true);
+      if (!intent || intent.state !== 'executing' || intent.is_sample || intent.action_type !== 'article_publish' ||
+          intent.channel !== 'website' || intent.format !== 'article' || intent.version !== original.version ||
+          Object.hasOwn(intent.target, 'article_receipt_hash')) return null;
+      // Consistent lock order: intent -> brand -> connection -> content -> capability
+      // -> approver membership/user -> brand membership. A deadlock/timeout fails
+      // closed; never retry the authorization or dispatch blindly.
+      if ((await tx.query('SELECT id FROM brands WHERE id=$1 FOR UPDATE', [intent.brand_id])).rowCount !== 1 ||
+          (await tx.query('SELECT id FROM connections WHERE id=$1 FOR UPDATE', [intent.connection_id])).rowCount !== 1 ||
+          (await tx.query('SELECT id FROM content_items WHERE id=$1 FOR UPDATE', [intent.content_id])).rowCount !== 1 ||
+          (await tx.query('SELECT action FROM capabilities WHERE connection_id=$1 AND action=$2 FOR SHARE', [intent.connection_id, intent.action_type])).rowCount !== 1) return null;
+      const connection = await connectionRepo.getConnection(tx, intent.connection_id);
+      if (!connection || connection.status !== 'active' || !isContentV2(connection)) return null;
+      const authority = contentAuthority(connection), target = destinationBinding(connection);
+      if (!authority || !target || intent.target['content_authority_binding'] !== target ||
+          binding.origin !== authority.origin || binding.resource !== authority.resource || binding.client_id !== authority.client_id || binding.key_id !== authority.key_id ||
+          binding.draft_key !== articleOperationKey(connection.id, intent.provider_key, 'draft') ||
+          binding.publish_key !== articleOperationKey(connection.id, intent.provider_key, 'publish') ||
+          binding.intent_id !== intent.id || binding.content_id !== intent.content_id ||
+          binding.revision !== intent.content_revision || binding.content_hash !== intent.payload_hash) return null;
+      const brand = await brands.load(tx, call.brand_id);
+      const now = deps.now(), current = await currentHash(tx, intent.content_id);
+      if (brand.row.is_sample || brand.row.status !== 'active' || brand.policy.authority.paused || now >= intent.expires_at || now < intent.scheduled_at_utc ||
+          current.hash !== intent.payload_hash || current.revision !== intent.content_revision ||
+          !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
+      const decision = policyFor(brand, intent, SYSTEM_ACTOR);
+      if (decision.decision !== 'allow' && decision.decision !== 'needs_approval') return null;
+      const approval = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id)?.[0];
+      if (!approval || approval.decision !== 'approved' || approval.payload_hash !== intent.payload_hash ||
+          approval.policy_revision !== brand.policy.revision || approval.approved_at > now || approval.expires_at <= now) return null;
+      const workspaceRole = await identityRepo.findActiveMembership(tx, intent.workspace_id, approval.approver_id);
+      if (!workspaceRole) return null;
+      const role = workspaceRole === 'owner' ? workspaceRole : (await tx.query<{ role: string }>(
+        'SELECT role FROM brand_memberships WHERE brand_id=$1 AND user_id=$2 FOR SHARE', [intent.brand_id, approval.approver_id])).rows[0]?.role;
+      if (role !== 'owner' && role !== 'reviewer') return null;
+      // Commit the exact expected receipt before a signature can leave this transaction.
+      // No token, private key or signature stored. The immutable intent's approved
+      // source determines the exact public URL; never take it from a remote receipt.
+      let slug: unknown;
+      try { slug = JSON.parse(current.text)?.slug; } catch { return null; }
+      if (typeof slug !== 'string' || slug.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+      const expectedPublicUrl = authority.public_origin + '/fa/blog/' + slug;
+      if (binding.resource && binding.public_url !== expectedPublicUrl) return null;
+      await faults.beforeArticleSign?.(intent.id);
+      const signed = await signArticleApproval(authority, binding, {
+        ...approval, expires_at: new Date(Math.min(approval.expires_at.getTime(), intent.expires_at.getTime())),
+      }, deps.now);
+      // Key-file read may yield; recheck current time/expiry before the durable
+      // commitment. The locks remain held until Database.tenant commits.
+      const issuedNow = deps.now();
+      if (!signed || issuedNow >= approval.expires_at || issuedNow >= intent.expires_at ||
+          issuedNow < intent.scheduled_at_utc || signed.expires_at <= Math.floor(issuedNow.getTime()/1000) ||
+          !(await capabilityUsable(tx, connection, intent.action_type)).usable) return null;
+      const receiptHash = articleReceiptHash({ id: binding.article_id, snapshot_hash: binding.snapshot_hash,
+        draft_version: binding.draft_version, external_approval_id: signed.approval_id,
+        url: expectedPublicUrl });
+      const committed = await tx.query(
+        `UPDATE action_intents SET target = jsonb_set(target, '{article_receipt_hash}', to_jsonb($2::text)), version = version + 1
+          WHERE id = $1 AND state = 'executing' AND version = $3 AND NOT (target ? 'article_receipt_hash')`,
+        [intent.id, receiptHash, intent.version]);
+      if (committed.rowCount !== 1) return null;
+      return signed;
+    });
   }
 
   function policyFor(
@@ -418,6 +521,10 @@ export function createExecutionService(
         estimated_cost: estimated,
       };
       const capability = await capabilityUsable(tx, connection, actionType);
+      const v2 = isContentV2(connection);
+      const binding = v2 ? destinationBinding(connection) : null;
+      if (v2 && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample))
+        throw new StudioError('VALIDATION_FAILED');
 
       let state: ActionState;
       let reason: string;
@@ -426,16 +533,16 @@ export function createExecutionService(
         decision = policyFor(brand, draft, call.actor);
         return { kind: 'denied' as const, decision };
       }
-      if (!capability.usable) {
+      if (!capability.usable || (v2 && !binding)) {
         // مسیر دستی معتبر است (ADR-007)؛ مالک خودش منتشر می‌کند، پس draft_only مانع آن نیست.
         state = 'manual_required';
         reason = 'CAPABILITY_MANUAL';
       } else {
         decision = policyFor(brand, draft, call.actor);
         if (decision.decision === 'deny') return { kind: 'denied' as const, decision };
-        reason = decision.reason;
+        reason = v2 && decision.decision === 'allow' ? 'REVIEW_REQUIRED' : decision.reason;
         state =
-          decision.decision === 'allow'
+          decision.decision === 'allow' && !v2
             ? 'authorized'
             : decision.decision === 'needs_funds'
               ? 'awaiting_funds'
@@ -462,6 +569,7 @@ export function createExecutionService(
             format: item.format,
             destination_id: connection.external_account_id ?? connection.id,
             timezone: brand.profile.timezone,
+            ...(binding ? { content_authority_binding: binding } : {}),
           },
           payload_ref: `content://${contentId}/revisions/${current.revision}`,
           payload_hash: current.hash,
@@ -606,7 +714,7 @@ export function createExecutionService(
     return deps.db.tenant(scopeOf(call), async (tx) => {
       let intent = await executionRepo.getIntent(tx, intentId, true);
       if (!intent) throw notFound('قصد اجرا');
-      if (intent.state !== 'failed') {
+      if (intent.state !== 'failed' || Object.hasOwn(intent.target, 'article_receipt_hash')) {
         throw new StudioError('INVALID_TRANSITION', {
           message_fa:
             intent.state === 'unknown'
@@ -625,7 +733,7 @@ export function createExecutionService(
       }
       const now = deps.now();
       // زمان تازه یعنی تغییر تقویم؛ تأیید قبلی دوباره استفاده نمی‌شود مگر سیاست اجازهٔ خودکار بدهد.
-      const target: ActionState = decision.decision === 'allow' ? 'authorized' : 'awaiting_approval';
+      const target: ActionState = decision.decision === 'allow' && !intent.target['content_authority_binding'] ? 'authorized' : 'awaiting_approval';
       try {
         intent = await transition(tx, intent, target, { last_error: null, policy_reason: decision.reason });
       } catch (error) {
@@ -920,9 +1028,15 @@ export function createExecutionService(
     if (!intent || !connection) return { status: 'cancelled', outcome: 'missing' };
     if (intent.state !== 'executing' && intent.state !== 'unknown') return { status: 'succeeded', outcome: `noop:${intent.state}` };
 
+    const boundV2 = isContentV2(connection) || Boolean(intent.target['content_authority_binding']);
     let status: ConnectorResult;
     try {
-      status = await connections.guardedPort(connection).getOperationStatus(connections.connectorContext(connection, call.trace_id), {
+      if (boundV2 && (!isContentV2(connection) || !intent.target['content_authority_binding'] ||
+          intent.target['content_authority_binding'] !== destinationBinding(connection)))
+        throw new StudioError('STALE_REVISION');
+      status = await connections.guardedPort(connection).getOperationStatus({ ...connections.connectorContext(connection, call.trace_id),
+        ...(isContentV2(connection) ? { articleOperation: articleOperation(intent),
+          ...(typeof intent.target['article_receipt_hash'] === 'string' ? { articleReceiptHash: intent.target['article_receipt_hash'] } : {}) } : {}) }, {
         action: intent.action_type,
         idempotency_key: intent.provider_key,
         external_id: intent.result?.external_id ?? undefined,
@@ -945,11 +1059,16 @@ export function createExecutionService(
       if (!fresh || (fresh.state !== 'executing' && fresh.state !== 'unknown')) {
         return { status: 'succeeded' as const, outcome: 'noop' };
       }
-      if (status.status === 'succeeded') {
+      if (status.status === 'succeeded' && (!boundV2 ||
+          (typeof intent.target['article_receipt_hash'] === 'string' &&
+           fresh.target['article_receipt_hash'] === intent.target['article_receipt_hash'] &&
+           fresh.target['content_authority_binding'] === intent.target['content_authority_binding']))) {
         await recordSuccess(tx, call, fresh, status, 'reconciled');
         return { status: 'succeeded' as const, outcome: 'reconciled_succeeded' };
       }
-      if (status.status === 'failed' && status.error_code === 'NOT_FOUND') {
+      if (!boundV2 && status.status === 'failed' && status.error_code === 'NOT_FOUND') {
+        // Content API v2 always requires positive reconciliation evidence; even a
+        // future adapter returning NOT_FOUND must never automatically resend it.
         // ارائه‌دهنده هیچ ردی ندارد: اثبات عدم انتشار؛ ارسال دوباره با همان کلید پایدار امن است.
         const back = await transition(tx, fresh, 'reserved', {
           last_error: { code: 'UNKNOWN_OUTCOME', message_fa: 'ارائه‌دهنده ثبت این عملیات را تأیید نکرد؛ با همان کلید دوباره ارسال می‌شود.' },
@@ -1052,6 +1171,23 @@ export function createExecutionService(
       }
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection) return { kind: 'done', outcome: { status: 'cancelled', outcome: 'missing_connection' } };
+      if (isContentV2(connection) || intent.target['content_authority_binding']) {
+        const binding = destinationBinding(connection);
+        if (!binding || intent.target['content_authority_binding'] !== binding || intent.is_sample ||
+            current.revision !== intent.content_revision) {
+          const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
+          await transition(tx, base, 'denied', { policy_reason: 'REVISION_CHANGED',
+            last_error: { code: 'STALE_REVISION', message_fa: 'مقصد یا نسخه تغییر کرده است؛ قصد تازه بسازید.' } });
+          await releaseContent(tx, intent.content_id);
+          return { kind: 'done', outcome: { status: 'cancelled', outcome: 'stale_destination' } };
+        }
+        const approvals = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id);
+        if (!hasValidApproval(approvals, intent) || approvals?.[0]?.policy_revision !== brand.policy.revision) {
+          await transition(tx, intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent, 'awaiting_approval',
+            { policy_revision: brand.policy.revision });
+          return { kind: 'done', outcome: { status: 'cancelled', outcome: 'needs_approval' } };
+        }
+      }
       const capability = await capabilityUsable(tx, connection, intent.action_type);
       if (!capability.usable) {
         const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
@@ -1103,7 +1239,8 @@ export function createExecutionService(
     let result: ConnectorResult;
     try {
       const media = await mediaForIntent(call, intent, connection);
-      result = await connections.guardedPort(connection).publish(connections.connectorContext(connection, call.trace_id), {
+      result = await connections.guardedPort(connection).publish({ ...connections.connectorContext(connection, call.trace_id),
+        ...(isContentV2(connection) ? { authorizeArticlePublish: (binding: ArticlePublishBinding) => authorizeArticle(call, intent, binding) } : {}) }, {
         action: intent.action_type,
         intent_id: intent.id,
         idempotency_key: intent.provider_key,
@@ -1160,11 +1297,14 @@ export function createExecutionService(
     const recorded = await deps.db.tenant(scope, async (tx): Promise<JobOutcome> => {
       const fresh = await executionRepo.getIntent(tx, intent.id, true);
       if (!fresh || fresh.state !== 'executing') return { status: 'succeeded', outcome: 'noop' };
-      if (result.status === 'succeeded') {
+      if (result.status === 'succeeded' && (!isContentV2(connection) ||
+          typeof fresh.target['article_receipt_hash'] === 'string')) {
         await recordSuccess(tx, call, fresh, result, 'provider');
         return { status: 'succeeded', outcome: 'published' };
       }
-      if (result.status === 'unknown' || result.status === 'accepted') {
+      // Once pre-dispatch evidence is committed, no failure can authorize another
+      // write, even if a future adapter misclassifies a response as retryable.
+      if (result.status === 'unknown' || result.status === 'accepted' || Object.hasOwn(fresh.target, 'article_receipt_hash')) {
         await markUnknown(
           tx,
           call,

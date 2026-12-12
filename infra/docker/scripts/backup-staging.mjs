@@ -10,6 +10,7 @@ import { approvedRecipient, inventoryCandidate } from './backup-trust.mjs';
 import { abortDeadline, MAX_PAYLOAD, requireCapacity, parseBytes } from './backup-limits.mjs';
 import { startFence, TABLES_SQL } from './backup-fence.mjs';
 import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
+import { REVIEWED_BACKUP_SCHEMA,assertReviewedMigrationHistory,assertArticleCommitmentContract } from './backup-schema-security.mjs';
 import { randomBytes } from 'node:crypto';
 
 const allowed = /^studio-t04(?:-backup-test-[a-z0-9]{8,32})?$/;
@@ -102,7 +103,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
   const query=(pg,sql)=>queryDocker(docker,pg,sql);
   await assertLocalDocker(docker);
   const initial = await snapshot(docker,project);
-  if(initial.migrations.at(-1).version!=='0007')throw new Error('Asset and security contract requires reviewed schema 0007');
+  await assertReviewedMigrationHistory(initial.migrations);
   const helper='studio-t04-capture-'+randomBytes(16).toString('hex');
   const label='studio.capture.id='+helper;
   let fence,captureError;
@@ -119,6 +120,7 @@ export async function backupStaging({ project, root, recipient, recipientPin, cu
     if (JSON.stringify(await snapshot(docker,project,fence.pid)) !== JSON.stringify(initial)) throw new Error('Source changed during backup');
   };
   await verifyQuiescence();
+  await assertArticleCommitmentContract(query,initial.pg);
   const rows=await collectAssetRows(query,initial.pg);
   const metadata = { created_at: new Date().toISOString(), source_commit: sourceCommit,
     schema_version: initial.migrations.at(-1).version, postgres_major: 18, consistency: 'quiesced' };
@@ -183,7 +185,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const controller=new AbortController();
     for(const event of ['SIGINT','SIGTERM'])process.once(event,()=>controller.abort());
     const dir = await backupStaging({ project, root, recipient, recipientPin,custodyId, sourceCommit,signal:controller.signal });
-    const candidate=await inventoryCandidate(dir,{sourceCommit,schemaVersion:'0007',recipientPin,custodyId});
+    const candidate=await inventoryCandidate(dir,{sourceCommit,schemaVersion:REVIEWED_BACKUP_SCHEMA,recipientPin,custodyId});
     console.log(JSON.stringify({status:'BACKUP_COMPLETED',directory:dir,inventory_candidate:candidate.record,inventory_candidate_sha256:candidate.pin}));
   } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

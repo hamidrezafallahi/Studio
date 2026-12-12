@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { withVerifiedBundle } from './backup-verify.mjs';
 import { readInventory } from './backup-trust.mjs';
 import { abortDeadline, checkFreeBytes, parseBytes, recoveryRequired } from './backup-limits.mjs';
-import { assertReviewedSchema } from './backup-schema-security.mjs';
+import { REVIEWED_BACKUP_SCHEMA,assertReviewedMigrationHistory,assertArticleCommitmentContract,assertReviewedSchema } from './backup-schema-security.mjs';
 import { createRecoveryJournal,readRecoveryJournal,stopRecoveryNamespace,recordStopped,inspectRecoveryNamespace,failRecovery,beginStop } from './backup-recovery-journal.mjs';
 import { collectAssetRows, assetArchiveVerifier } from './backup-assets.mjs';
 
@@ -44,7 +44,9 @@ export async function restoreDisposable(options){
   const query=(pg,sql,db)=>queryDocker(docker,pg,sql,db);
   await assertLocalDocker(docker);
   signal.throwIfAborted();
+  if(options.schemaVersion!==REVIEWED_BACKUP_SCHEMA)throw new Error('Recovery requires reviewed schema '+REVIEWED_BACKUP_SCHEMA);
   return withVerifiedBundle({...options,signal},async ({envelope,decryptTo})=>{
+    await assertReviewedMigrationHistory(envelope.capture.migrations);
     const project='studio-t04-restore-'+randomBytes(16).toString('hex');
     const pgName=project+'-postgres',pgVolume=project+'_pgdata',assetsVolume=project+'_assets';
     const tarName=project+'-assets-import';
@@ -122,7 +124,7 @@ export async function restoreDisposable(options){
         throw new Error('Unsafe recovery application roles');
       signal.throwIfAborted();
       await assertReviewedSchema({pg:pgId,query,docker,migrations:envelope.capture.migrations,signal});
-      if(envelope.manifest.metadata.schema_version!=='0007')throw new Error('Recovery asset contract requires reviewed schema 0007');
+      await assertArticleCommitmentContract(query,pgId);
       const rows=await collectAssetRows(query,pgId);
       signal.throwIfAborted();
       const mount='type=volume,source='+assetsVolume+',target=/assets,volume-nocopy';

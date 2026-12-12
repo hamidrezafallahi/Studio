@@ -27,7 +27,7 @@ export async function seedStudio({docker,query,pg,root,mount}){
     sql(docker,pg,'SET ROLE studio_migrator; BEGIN;\n'+content+'\nINSERT INTO schema_migrations(version,name,checksum) VALUES ('+[version,name.replace(/\.sql$/,''),checksum].map(lit).join(',')+'); COMMIT;');
     migrations.push({version,checksum});
   }
-  assert.equal(migrations.at(-1).version,'0007','review this fixture before changing the source schema');
+  assert.equal(migrations.at(-1).version,'0008','review this fixture before changing the source schema');
   const workspace=randomUUID(),brand=randomUUID(),otherBrand=randomUUID(),secretId=randomUUID(),connection=randomUUID();
   const contentIds=[randomUUID(),randomUUID(),randomUUID()];
   const intents=[randomUUID(),randomUUID(),randomUUID()];
@@ -80,12 +80,42 @@ export async function seedStudio({docker,query,pg,root,mount}){
     '('+[workspace,brand,'reconcile',intents[1],'synthetic-job-expired','running',due].map(q).join(',')+',1,'+q('old-worker')+','+q(due)+');');
   rows.push('INSERT INTO publications(intent_id,workspace_id,brand_id,connection_id,content_id,content_revision,external_id,verification,is_sample,published_at) VALUES ('+
     [intents[2],workspace,brand,connection,contentIds[2]].map(q).join(',')+",1,'synthetic-receipt','provider',true,"+q(due)+');');
+  // Two synthetic website intents on a distinct non-sample brand. No actual
+  // credential, provider endpoint, worker, or signing key is configured.
+  const websiteBrand=randomUUID(),websiteConnection=randomUUID();
+  const websiteIds=[randomUUID(),randomUUID()],websiteIntents=[randomUUID(),randomUUID()];
+  const receipt='b'.repeat(64),authority='c'.repeat(64);
+  rows.push('INSERT INTO brands(id,workspace_id,name,industry_pack_id,industry_pack_version,is_sample,timezone,locale) VALUES ('+
+    [websiteBrand,workspace,'synthetic website','generic','1'].map(q).join(',')+",false,'UTC','fa');");
+  rows.push('INSERT INTO connections(id,workspace_id,brand_id,provider,label,status,is_sample,auth_kind) VALUES ('+
+    [websiteConnection,workspace,websiteBrand,'cms','synthetic DR website','active'].map(q).join(',')+",false,'oauth2');");
+  for(let i=0;i<2;i++){
+    rows.push('INSERT INTO content_items(id,workspace_id,brand_id,channel,format,pillar,title_fa,state,current_revision,is_sample,created_by) VALUES ('+
+      [websiteIds[i],workspace,websiteBrand,'website','article','test','synthetic website '+i,'publishing_unknown'].map(q).join(',')+",1,false,'test');");
+    rows.push('INSERT INTO content_revisions(workspace_id,brand_id,content_id,revision,text,asset_ids,qa_result,hash,generator,created_by) VALUES ('+
+      [workspace,websiteBrand,websiteIds[i]].map(q).join(',')+",1,'synthetic text','[]','{}',"+q(hash)+",'{}','test');");
+    rows.push('INSERT INTO action_intents(id,workspace_id,brand_id,actor_id,action_type,category,connection_id,content_id,content_revision,channel,format,target,payload_ref,payload_hash,idempotency_key,request_hash,provider_key,estimated_cost,state,policy_revision,policy_reason,scheduled_at_utc,expires_at,is_sample) VALUES ('+
+      [websiteIntents[i],workspace,websiteBrand,'test','article_publish','external_publish',websiteConnection,websiteIds[i]].map(q).join(',')+
+      ",1,'website','article',"+q(JSON.stringify({content_authority_binding:authority}))+"::jsonb,'synthetic',"+
+      [hash,'website-intent-'+i,hash,'website-provider-'+i].map(q).join(',')+
+      ",'{}','executing',1,'synthetic',"+q(due)+","+q('2027-01-01T00:00:00Z')+",false);");
+  }
+  rows.push("INSERT INTO jobs(workspace_id,brand_id,kind,ref_id,dedupe_key,status,run_at) VALUES ("+
+    [workspace,websiteBrand,'reconcile',websiteIntents[0],'website-reconcile-committed','queued',due].map(q).join(',')+"),("+
+    [workspace,websiteBrand,'reconcile',websiteIntents[1],'website-reconcile-uncommitted','queued',due].map(q).join(',')+");");
   sql(docker,pg,rows.join('\n'));
-  return {workspace,brand,otherBrand,secretId,binding,keyPath,asset,bytes,migrations};
+  // Initialize the commitment via the actual application role and write-once
+  // UPDATE, never by inserting a marker or disabling its trigger.
+  sql(docker,pg,"BEGIN; SET LOCAL ROLE studio_app; SELECT set_config('app.workspace_id',"+q(workspace)+",true),set_config('app.brand_id',"+q(websiteBrand)+",true); "+
+    "UPDATE action_intents SET target=jsonb_set(target,'{article_receipt_hash}',to_jsonb("+q(receipt)+"::text)),version=version+1 WHERE id="+q(websiteIntents[0])+"; "+
+    "UPDATE action_intents SET state='unknown',version=version+1 WHERE id IN ("+websiteIntents.map(q).join(',')+"); COMMIT;");
+  assert.equal(query(pg,"SELECT count(*) FROM action_intents WHERE id IN ("+websiteIntents.map(q).join(',')+") AND state='unknown'"),'2');
+  assert.equal(query(pg,"SELECT target->>'article_receipt_hash' FROM action_intents WHERE id="+q(websiteIntents[0])),receipt);
+  return {workspace,brand,otherBrand,secretId,binding,keyPath,asset,bytes,migrations,websiteBrand,websiteIntents,receipt,authority};
 }
 function safetySnapshot(query,pg){
   return {
-    intents:query(pg,"SELECT json_agg(row_to_json(t) ORDER BY idempotency_key) FROM (SELECT idempotency_key,provider_key,state,attempts FROM action_intents) t"),
+    intents:query(pg,"SELECT json_agg(row_to_json(t) ORDER BY idempotency_key) FROM (SELECT id,idempotency_key,provider_key,state,attempts,target,version,connection_id,content_id,content_revision,payload_hash FROM action_intents) t"),
     jobs:query(pg,"SELECT json_agg(row_to_json(t) ORDER BY dedupe_key) FROM (SELECT dedupe_key,status,attempts,lease_owner,lease_expires_at,run_at FROM jobs) t"),
     outbox:query(pg,"SELECT json_agg(row_to_json(t) ORDER BY dedupe_key) FROM (SELECT dedupe_key,dispatched_at FROM outbox_events) t"),
     receipts:query(pg,"SELECT json_agg(row_to_json(t) ORDER BY external_id) FROM (SELECT external_id,verification FROM publications) t"),
@@ -127,7 +157,27 @@ export async function verifyStudio({docker,query,source,restored,fixture}){
   assert.deepEqual(safetySnapshot(query,pg),before);
   await new Promise(resolve=>setTimeout(resolve,5500)); // longer than normal 5s worker tick
   assert.deepEqual(safetySnapshot(query,pg),before);
-  assert.equal(query(pg,"SELECT count(*) FROM jobs WHERE run_at<now() AND status IN ('queued','running')"),'2');
+  assert.equal(query(pg,"SELECT count(*) FROM jobs WHERE run_at<now() AND status IN ('queued','running')"),'4');
+  const [committed,uncommitted]=f.websiteIntents.map(lit);
+  assert.equal(query(pg,"SELECT target->>'article_receipt_hash' FROM action_intents WHERE id="+committed),f.receipt);
+  assert.equal(query(pg,"SELECT target ? 'article_receipt_hash' FROM action_intents WHERE id="+uncommitted),'f');
+  assert.equal(query(pg,"SELECT count(*) FROM action_intents WHERE state='unknown' AND id IN ("+committed+","+uncommitted+")"),'2');
+  const app=(brand,statement)=>"BEGIN; SET LOCAL ROLE studio_app; SELECT set_config('app.workspace_id',"+lit(f.workspace)+",true),set_config('app.brand_id',"+lit(brand)+",true); "+statement+"; ROLLBACK;";
+  // Exercise restored trigger and uniqueness under the real app role while
+  // keeping NOLOGIN and rolling back every successful probe. Never run workers.
+  const expectDbError=(statement,pattern)=>assert.throws(()=>query(pg,app(f.websiteBrand,statement)),e=>pattern.test(String(e.stderr??e.message)));
+  expectDbError("UPDATE action_intents SET target=target-'article_receipt_hash' WHERE id="+committed,/write-once/);
+  expectDbError("UPDATE action_intents SET target=jsonb_set(target,'{article_receipt_hash}',to_jsonb(repeat('0',64))) WHERE id="+committed,/write-once/);
+  expectDbError("UPDATE action_intents SET target=jsonb_set(target,'{content_authority_binding}',to_jsonb(repeat('0',64))) WHERE id="+committed,/write-once/);
+  expectDbError("UPDATE action_intents SET target=jsonb_set(target,'{article_receipt_hash}',to_jsonb(repeat('0',64))),version=version+1 WHERE id="+uncommitted,/invalid article receipt commitment/);
+  const duplicate=(extra)=>"INSERT INTO action_intents SELECT (jsonb_populate_record(NULL::action_intents,to_jsonb(a)||jsonb_build_object('id',uuidv7(),'state','failed','target',target-'article_receipt_hash'"+extra+"))).* FROM action_intents a WHERE id="+committed;
+  expectDbError(duplicate(",'provider_key','fixture-new-provider'"),/action_intents_idempotency_key/);
+  expectDbError(duplicate(",'idempotency_key','fixture-new-idempotency'"),/action_intents_provider_key/);
+  const invisible="DO $$ BEGIN IF EXISTS(SELECT 1 FROM action_intents WHERE id="+committed+") THEN RAISE EXCEPTION 'cross-tenant visibility'; END IF; UPDATE action_intents SET target=target-'article_receipt_hash' WHERE id="+committed+"; IF FOUND THEN RAISE EXCEPTION 'cross-tenant write'; END IF; END $$";
+  query(pg,app(f.otherBrand,invisible));
+  query(pg,app(f.websiteBrand,"DO $$ BEGIN UPDATE action_intents SET state='manual_required',version=version+1 WHERE id="+committed+"; IF NOT FOUND THEN RAISE EXCEPTION 'ordinary transition blocked'; END IF; END $$"));
+  assert.deepEqual(safetySnapshot(query,pg),before);
+  console.log('T05 DR 0008 PASS: committed and uncommitted unknown intents, trigger, idempotency, RLS and rollback-only transition preserved');
   assert.equal(query(pg,"SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin"),'2');
   assert.equal(docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+restored.project],{encoding:'utf8'}).trim(),pg);
 }

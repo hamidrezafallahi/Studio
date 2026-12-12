@@ -1,5 +1,7 @@
 import { lookup } from 'node:dns';
-import { request } from 'node:https';
+import { request, type RequestOptions } from 'node:https';
+import { readFile } from 'node:fs/promises';
+import { MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_RESOURCE_PATH } from './mcp-profile.ts';
 import { BlockList, isIP } from 'node:net';
 import type { CmsFetch } from './index.ts';
 
@@ -19,31 +21,17 @@ export const isPublicV4 = (address: string): boolean =>
 
 const MAX_RESPONSE = 128 * 1024;
 
-/** DNS validation is the lookup actually used by the socket, not a separate
- * preflight that fetch could re-resolve. HTTPS still validates the original host.
- * No connection pooling, redirects, IPv6 or proxy fallback. */
-export const pinnedHttps: CmsFetch = (input, init) => new Promise((resolve, reject) => {
-  const url = new URL(input);
-  if (url.protocol !== 'https:' || url.username || url.password || isIP(url.hostname.replace(/^\[|\]$/g, ''))) {
-    reject(new Error('Invalid HTTPS origin')); return;
-  }
+// Shared bounded HTTPS request; only the two vetted policies below supply lookup/CA.
+function boundedHttps(url: URL, init: RequestInit, connection: Pick<RequestOptions, 'lookup' | 'ca'>): Promise<Response> {
+  return new Promise((resolve, reject) => {
   const headers = Object.fromEntries(new Headers(init.headers).entries());
   const body = typeof init.body === 'string' ? init.body : undefined;
   if (body !== undefined) headers['content-length'] = String(Buffer.byteLength(body));
   const req = request(url, {
-    method: init.method ?? 'GET', headers, agent: false, family: 4,
+    method: init.method ?? 'GET', headers, agent: false, family: 4, // Explicit family disables autoSelectFamily; keep the pinned IPv4 lookup.
     rejectUnauthorized: true,
     signal: init.signal ?? undefined,
-    lookup(hostname, _options, callback) {
-      lookup(hostname, { family: 4, all: true }, (error, rows) => {
-        if (error || !rows.length || rows.some(row => !isPublicV4(row.address))) {
-          callback(error ?? Object.assign(new Error('Blocked DNS destination'), { code: 'EACCES' }), '', 4);
-          return;
-        }
-        // No second resolution, even if DNS changes after this call.
-        callback(null, rows[0]!.address, 4);
-      });
-    },
+    ...connection,
   }, res => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -69,4 +57,76 @@ export const pinnedHttps: CmsFetch = (input, init) => new Promise((resolve, reje
   });
   req.on('error', reject);
   req.end(body);
-});
+  });
+}
+
+/** Public transport: same DNS/IP guard, original TLS hostname, no re-resolution. */
+export const pinnedHttps: CmsFetch = async (input, init) => {
+  const url = new URL(input);
+  if (url.protocol !== 'https:' || url.username || url.password || isIP(url.hostname.replace(/^\[|\]$/g, '')))
+    throw Error('Invalid HTTPS origin');
+  return boundedHttps(url, init, {
+    lookup(hostname, _options, callback) {
+      lookup(hostname, { family: 4, all: true }, (error, rows) => {
+        if (error || !rows.length || rows.some(row => !isPublicV4(row.address))) {
+          callback(error ?? Object.assign(new Error('Blocked DNS destination'), { code: 'EACCES' }), '', 4);
+          return;
+        }
+        // No second resolution, even if DNS changes after this call.
+        callback(null, rows[0]!.address, 4);
+      });
+    },
+  });
+};
+const privateNetwork = new BlockList();
+for (const [network, bits] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const)
+  privateNetwork.addSubnet(network, bits, 'ipv4');
+export const isFixedPrivateV4 = (address: string): boolean =>
+  isIP(address) === 4 && privateNetwork.check(address, 'ipv4');
+
+/** Separate operator-owned fixed MCP route. Construct only after exact
+ * deployment binding; never use for arbitrary URLs or general fetch. */
+export function fixedMcpHttps(origin: string, address: string, caPath: string): CmsFetch {
+  const root = new URL(origin);
+  if (root.origin !== origin || root.protocol !== 'https:' || root.username || root.password ||
+      isIP(root.hostname.replace(/^\[|\]$/g, '')) || !isFixedPrivateV4(address))
+    throw Error('Invalid fixed MCP route');
+  const routes = new Map([
+    [origin + MCP_METADATA_PATH, 'GET'],
+    [origin + MCP_AUTH_METADATA_PATH, 'GET'],
+    [origin + '/api/service-identity/token', 'POST'],
+    [origin + MCP_RESOURCE_PATH, 'POST'],
+  ]);
+  return async (input, init) => {
+    if (routes.get(input) !== (init.method ?? 'GET') || init.redirect !== 'error')
+      throw Error('Fixed MCP destination denied');
+    const headers = new Headers(init.headers);
+    for (const name of headers.keys()) {
+      if (!['accept','content-type','authorization','mcp-protocol-version','user-agent'].includes(name))
+        throw Error('Fixed MCP header denied');
+    }
+    const token = input === origin + '/api/service-identity/token';
+    const rpc = input === origin + MCP_RESOURCE_PATH;
+    if ((!rpc && headers.has('authorization')) ||
+        (rpc && !headers.get('authorization')?.startsWith('Bearer ')) ||
+        (token && headers.get('content-type') !== 'application/x-www-form-urlencoded') ||
+        ((rpc || token) && (typeof init.body !== 'string' || Buffer.byteLength(init.body) > 1024 * 1024)) ||
+        (!rpc && !token && init.body != null)) throw Error('Fixed MCP request denied');
+    // Destination CA is an operator-mounted, public certificate, not a secret.
+    const ca = await readFile(caPath);
+    if (!ca.length || ca.length > 65536) throw Error('Invalid fixed MCP CA');
+    const response = await boundedHttps(new URL(input), { ...init, headers,
+      signal: AbortSignal.any([AbortSignal.timeout(10000), ...(init.signal ? [init.signal] : [])]) }, {
+      ca,
+      lookup(hostname, _options, callback) {
+        if (hostname !== root.hostname) {
+          callback(Object.assign(new Error('Fixed MCP hostname denied'), { code: 'EACCES' }), '', 4);
+          return;
+        }
+        callback(null, address, 4);
+      },
+    });
+    if (response.status >= 300 && response.status < 400) throw Error('Fixed MCP redirect denied');
+    return response;
+  };
+}

@@ -10,7 +10,8 @@
   "dependencies": {
     "@studio/contracts": "workspace:*",
     "@studio/connectors": "workspace:*",
-    "@studio/security": "workspace:*"
+    "@studio/security": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:"
   },
   "devDependencies": {
     "@studio/config": "workspace:*",
