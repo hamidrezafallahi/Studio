@@ -55,7 +55,7 @@ export async function createSelectedModelSession(
     throw new StudioError('AUTH_EXPIRED', { message_fa: 'کلید اتصال مدل انتخاب‌شده در دسترس نیست.' });
   }
   const base = createOpenRouterProvider({
-    apiKey: key, models: [selected.model_id], fetch: deps.fetch, maxTokens: 6000,
+    apiKey: key, models: [selected.model_id], fetch: deps.fetch, maxTokens: 6000, requireReportedModel: true,
   });
   const strict: ModelProvider = {
     ...base,

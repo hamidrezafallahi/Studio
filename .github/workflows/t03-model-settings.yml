@@ -1,0 +1,25 @@
+name: T03 model selection
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'packages/ai/**'
+      - '.github/workflows/t03-model-settings.yml'
+permissions:
+  contents: read
+jobs:
+  ai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.4.0'
+      - run: npm install --global pnpm@11.9.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm contracts:check
+      - run: node --test packages/ai/src/ai.test.ts packages/ai/src/selected-model.test.ts

@@ -78,6 +78,10 @@ describe('T03.3.1 explicit model selection (mock only)', () => {
   });
 
   it('rejects a mismatched model; permits official free router to report its actual model', async () => {
+    const missing = await createSelectedModelSession(selected, deps(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '{"value":"model"}' } }], usage: { cost: 0 },
+    }), { status: 200 })));
+    await assert.rejects(missing.generate(request), code('PROVIDER_UNAVAILABLE'));
     const wrong = await createSelectedModelSession(selected, deps(async () => ok(0, 'vendor/other:free')));
     await assert.rejects(wrong.generate(request), code('PROVIDER_UNAVAILABLE'));
     const router = await createSelectedModelSession({ ...selected, model_id: 'openrouter/free' },
