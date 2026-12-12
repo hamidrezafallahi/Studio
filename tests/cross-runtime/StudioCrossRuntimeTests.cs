@@ -136,13 +136,14 @@ public sealed class StudioCrossRuntimeTests
         builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(content));
         builder.Services.AddScoped<IArticleIntegrationStore, ArticleIntegrationStore>();
         builder.Services.AddScoped<IProductRepository, ProductRepository>();
+        builder.Services.AddScoped<IBlogRepository, BlogRepository>();
         builder.Services.AddScoped<IBlogContentQualityService>(sp =>
             new BlogContentQualityService(new BlogRepository(sp.GetRequiredService<AppDbContext>())));
         // The fixture hosts the real workload, not unrelated commerce handlers.
         // Keep DI validation enabled; restrict registration to the actual handler under test.
         builder.Services.AddMediatR(o =>
         {
-            o.TypeEvaluator = type => type == typeof(ArticleCapabilityHandler) || type == typeof(SearchPublicProductsHandler);
+            o.TypeEvaluator = type => type == typeof(ArticleCapabilityHandler) || type == typeof(SearchPublicProductsHandler) || type == typeof(PublicArticleDiscoveryHandler);
             o.RegisterServicesFromAssemblyContaining<ArticleCapabilityHandler>();
         });
         Assert.True(builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment));

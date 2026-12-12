@@ -95,7 +95,10 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   const catalogList = await rpc('tools/list', undefined, undefined, origin + '/mcp');
   assert.ok(catalogList.ok);
   const publicTools = rpcResult(await catalogList.text(), catalogList.headers.get('content-type') ?? '')['tools'] as Row[];
-  assert.deepEqual(publicTools.map(t => t['name']), ['search_products']);
+  const publicInventory = ['compare_products', 'get_article', 'get_faq', 'get_page_metadata', 'get_product_availability',
+    'get_product_details', 'get_product_specifications', 'get_store_info', 'list_brands', 'list_categories',
+    'list_public_offers', 'list_shipping_methods', 'search_articles', 'search_products'];
+  assert.deepEqual(publicTools.map(t => t['name']).sort(), publicInventory);
   const search = await rpc('tools/call', undefined, { name: 'search_products', arguments: { query: catalogTerm, limit: 20 } }, origin + '/mcp');
   assert.ok(search.ok);
   const publicResult = rpcResult(await search.text(), search.headers.get('content-type') ?? '');
@@ -132,7 +135,7 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
   assert.deepEqual(foreignTools.map(t => t['name']).sort(), ['content_health','create_article_draft','get_operation_status','publish_article']);
   const workloadTokenPublic = await rpc('tools/list', foreignToken, undefined, origin + '/mcp');
   assert.ok(workloadTokenPublic.ok);
-  assert.deepEqual((rpcResult(await workloadTokenPublic.text(), workloadTokenPublic.headers.get('content-type') ?? '')['tools'] as Row[]).map(t => t['name']), ['search_products']);
+  assert.deepEqual((rpcResult(await workloadTokenPublic.text(), workloadTokenPublic.headers.get('content-type') ?? '')['tools'] as Row[]).map(t => t['name']).sort(), publicInventory);
   console.log('T05 cross-runtime OAuth and actual public catalog isolation PASS');
 
   let draftRequests = 0, publishRequests = 0, successfulPublishRequests = 0, deniedRequests = 0, operationRequests = 0;
@@ -528,6 +531,18 @@ it('T05 actual Luca TLS/OAuth/MCP + Studio PostgreSQL worker: deny invalid appro
     assert.equal(unexpectedConnectorRequests, 0);
     assert.equal(committedBeforeSend, 12);
     assert.equal(actualEvidence['intentId'], intent.id);
+    // Independent anonymous public readback, not a Studio workload tool or fallback.
+    const articleId = Number(actualEvidence['articleId']);
+    assert.ok(Number.isSafeInteger(articleId) && articleId > 0);
+    const slug = new URL(String(actualEvidence['url'])).pathname.split('/').at(-1);
+    assert.ok(slug);
+    const article = await rpc('tools/call', undefined, { name: 'get_article', arguments: { articleId, locale: 'fa' } }, origin + '/mcp');
+    assert.ok(article.ok);
+    const articleResult = rpcResult(await article.text(), article.headers.get('content-type') ?? '');
+    assert.notEqual(articleResult['isError'], true);
+    assert.ok(JSON.stringify(articleResult).includes(slug));
+    assert.ok(JSON.stringify(articleResult).includes('FAQ'));
+    console.log('T05 anonymous published article MCP readback PASS');
     await writeFile(env('T05_WIRE_EVIDENCE'), JSON.stringify({ ...actualEvidence, draftRequests, publishRequests,
       successfulPublishRequests, deniedRequests, operationRequests, localDenials, tenantIsolation,
       publicIsolation: true, sameTokenRestored, contradictoryReceipts, committedBeforeSend, observed: [...observed].sort() }), { mode: 0o600, flag: 'wx' });
