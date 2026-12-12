@@ -7,6 +7,8 @@ import {
 } from '@studio/contracts';
 import type { z } from 'zod';
 
+export { SelectedModelSchema, createSelectedModelSession, type SelectedModel, type SelectedModelDependencies } from './selected-model.ts';
+
 export { createOpenRouterProvider, OPENROUTER_API, type OpenRouterOptions } from './openrouter.ts';
 
 /**
