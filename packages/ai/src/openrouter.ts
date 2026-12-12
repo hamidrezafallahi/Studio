@@ -59,6 +59,7 @@ export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvi
     try {
       response = await doFetch(`${OPENROUTER_API}/chat/completions`, {
         method: 'POST',
+        redirect: 'error',
         headers,
         signal,
         body: JSON.stringify({
@@ -113,7 +114,7 @@ export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvi
 
     async health() {
       try {
-        const response = await doFetch(`${OPENROUTER_API}/key`, { headers, signal: AbortSignal.timeout(10_000) });
+        const response = await doFetch(`${OPENROUTER_API}/key`, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
         if (!response.ok) return { ok: false, detail_fa: `کلید OpenRouter پذیرفته نشد (${response.status}).` };
         return { ok: true, detail_fa: `OpenRouter آماده است؛ فقط مدل‌های رایگان: ${models.join('، ')}` };
       } catch {
