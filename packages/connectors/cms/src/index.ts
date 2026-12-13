@@ -13,8 +13,9 @@ import type {
 import { StudioError } from '@studio/contracts';
 import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
 import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profile.ts';
-export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
+export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
+export { readMcpDeployment } from './deployment-destination.ts';
 export { createSdkContentMcpSession } from './mcp-sdk.ts';
 export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, articleReceiptHash, type ArticleAuthority } from './approval.ts';
 import { assertPublicHttpsUrl, assertRelativeApiPath, isTestOnlyHostname, joinUrl } from '@studio/security';

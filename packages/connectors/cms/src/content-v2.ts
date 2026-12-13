@@ -5,10 +5,10 @@ import { StudioError } from '@studio/contracts';
 import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
 import type { CmsConnectorOptions } from './index.ts';
 import { pinnedHttps } from './v2-transport.ts';
-import { readMcpDestination } from './deployment-destination.ts';
+import { readMcpDeployment } from './deployment-destination.ts';
 import { readArticleAuthority, articleOperationKey, articleReceiptHash, type ArticleAuthority } from './approval.ts';
 import type { ArticlePublishBinding } from '@studio/contracts';
-import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_TOOLS,
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, MCP_METADATA_PATH, MCP_TOOLS, articleSiteRoutes, type ArticleSite,
   isApprovedMcpMetadata, readMcpEnvelope, resourceOnlyMcpFetch, type ContentMcpSession,
   type ContentMcpTool } from './mcp-profile.ts';
 
@@ -31,7 +31,7 @@ function result(status: ConnectorResult['status'], error_code: ErrorCode | null 
 const unknown = () => result('unknown', 'UNKNOWN_OUTCOME');
 const failed = (code: ErrorCode) => result('failed', code);
 
-interface Site { origin: string; clientId: string; authority: ArticleAuthority | null; resource?: string; transport?: import('./index.ts').CmsFetch }
+interface Site { articleSite: ArticleSite; origin: string; clientId: string; authority: ArticleAuthority | null; resource?: string; transport?: import('./index.ts').CmsFetch }
 interface Probe { site: Site; label: string; draftConfigured: boolean; publishConfigured: boolean; scopes: string[] }
 const scopesFor = (site: Site): string[] => site.authority ? [...SCOPES, 'articles.publish'] : [...SCOPES];
 
@@ -41,7 +41,7 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions, profile
       typeof config['client_id'] !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(config['client_id']))
     return failValidation();
   // v2 endpoint paths are fixed by the reviewed contract, never user-overridden.
-  if (['inspect_path','draft_path','publish_path','status_path','token_url','token_path','mcp_url','mcp_path','resource','issuer'].some(k => config[k] !== undefined))
+  if (['inspect_path','draft_path','publish_path','status_path','token_url','token_path','mcp_url','mcp_path','resource','issuer','article_site','public_path'].some(k => config[k] !== undefined))
     return failValidation();
   const url = assertPublicHttpsUrl(config['base_url']);
   if (url.pathname !== '/' || url.search || url.hash || isIP(url.hostname.replace(/^\[|\]$/g, ''))) return failValidation();
@@ -53,10 +53,13 @@ function readConfig(ctx: ConnectorContext, options: CmsConnectorOptions, profile
     : options.allowedV2Origins ?? (process.env['STUDIO_CONTENT_V2_ORIGINS'] ?? '').split(',').map(s => s.trim());
   if (!allowed.includes(url.origin)) return failValidation();
   const resource = mcp ? url.origin + MCP_RESOURCE_PATH : undefined;
-  const route = mcp && options.requireMcpDestination ? readMcpDestination(ctx.connection, url.origin, config['client_id']) : undefined;
-  if (route === null) return failValidation();
-  return { origin: url.origin, clientId: config['client_id'], ...(resource ? { resource } : {}), ...(route ? { transport: route } : {}),
-    authority: readArticleAuthority(ctx.connection.id, url.origin, config['client_id'], resource) };
+  const deployment = mcp ? readMcpDeployment(ctx.connection, url.origin, config['client_id']) : null;
+  if (mcp && options.requireMcpDestination && !deployment) return failValidation();
+  const articleSite = deployment?.site ?? 'luca';
+  const authority = readArticleAuthority(ctx.connection.id, url.origin, config['client_id'], resource);
+  if (authority && (authority.article_site ?? 'luca') !== articleSite) return failValidation();
+  return { articleSite, origin: url.origin, clientId: config['client_id'], ...(resource ? { resource } : {}),
+    ...(deployment && options.requireMcpDestination ? { transport: deployment.transport } : {}), authority };
 }
 
 class RemoteFailure extends Error {
@@ -169,7 +172,8 @@ function publishedReceipt(row: Row, site: Site, draft: string, key: string, expe
   try {
     const url = assertPublicHttpsUrl(row['url']);
     if (url.origin !== site.authority.public_origin || url.search || url.hash ||
-        !/^\/fa\/blog\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(url.pathname)) return unknown();
+        !url.pathname.startsWith(articleSiteRoutes(site.articleSite).article) ||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(url.pathname.slice(articleSiteRoutes(site.articleSite).article.length))) return unknown();
   } catch { return unknown(); }
   return result('succeeded', null, { external_id: row['id'], external_url: row['url'],
     cost_actual: { amount_minor: 0, currency: 'IRR' }, evidence_ref: 'cms://content-article-v2/published/' + row['id'] });
@@ -201,13 +205,13 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
   async function token(ctx: ConnectorContext, site: Site): Promise<string> {
     if (site.resource) {
       const metadata = await wire(ctx, site, MCP_METADATA_PATH, { method: 'GET', headers: { accept: 'application/json' } });
-      const issuer = await wire(ctx, site, MCP_AUTH_METADATA_PATH, { method: 'GET', headers: { accept: 'application/json' } });
-      if (!isApprovedMcpMetadata(site.resource, metadata, issuer)) throw new RemoteFailure('VALIDATION_FAILED');
+      const issuer = await wire(ctx, site, articleSiteRoutes(site.articleSite).metadata, { method: 'GET', headers: { accept: 'application/json' } });
+      if (!isApprovedMcpMetadata(site.resource, metadata, issuer, site.articleSite)) throw new RemoteFailure('VALIDATION_FAILED');
     }
     const secret = await ctx.resolveSecret();
     if (!secret) throw new RemoteFailure('AUTH_EXPIRED');
     // Fresh token per operation: no stored access/refresh tokens, no cross-tenant cache.
-    const response = await wire(ctx, site, '/api/service-identity/token', {
+    const response = await wire(ctx, site, articleSiteRoutes(site.articleSite).issuer + 'token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'client_credentials', client_id: site.clientId,
         client_secret: secret, scope: scopesFor(site).join(' '), ...(site.resource ? { resource: site.resource } : {}) }).toString(),
@@ -261,10 +265,11 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         throw new RemoteFailure('AUTH_EXPIRED');
     }
     const health = site.resource ? await callMcp(site, session!, 'content_health', {}) : await get(ctx, site, '/api/content/v2/health', access);
+    const draftOnlyTobe = site.articleSite === 'tobe' && !site.authority && health['approval_mode'] === 'unconfigured' && health['publish_enabled'] === false;
     if (health['ok'] !== true || health['protocol'] !== CONTENT_PROTOCOL ||
         !Array.isArray(health['scopes']) || !requiredScopes.every(s => (health['scopes'] as unknown[]).includes(s)) ||
-        (site.resource && ((health['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))) || health['approval_mode'] !== 'signed_v1')) ||
-        health['media_supported'] !== false || !['site_admin', 'signed_v1'].includes(String(health['approval_mode'])))
+        (site.resource && ((health['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))) || (health['approval_mode'] !== 'signed_v1' && !draftOnlyTobe))) ||
+        health['media_supported'] !== false || (!['site_admin', 'signed_v1'].includes(String(health['approval_mode'])) && !draftOnlyTobe))
       throw new RemoteFailure('VALIDATION_FAILED');
     return { site, label: typeof health['site_label'] === 'string' ? health['site_label'].slice(0,200) : new URL(site.origin).hostname,
       draftConfigured: health['draft_configured'] === true,
@@ -336,7 +341,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
             !/^\d{1,20}$/.test(row['draft_version'])) return unknown();
         const publishKey = articleOperationKey(ctx.connection.id, input.idempotency_key, 'publish');
         const binding: ArticlePublishBinding = {
-          origin: site.origin, ...(site.resource ? { resource: site.resource, public_url: site.authority.public_origin + '/fa/blog/' + String(body['slug']) } : {}), client_id: site.clientId, article_id: draft.external_id,
+          origin: site.origin, ...(site.resource ? { resource: site.resource, public_url: site.authority.public_origin + articleSiteRoutes(site.articleSite).article + String(body['slug']) } : {}), client_id: site.clientId, article_id: draft.external_id,
           content_id: input.content.content_id, revision: input.content.revision, intent_id: input.intent_id,
           content_hash: input.content.hash, snapshot_hash: String(row['snapshot_hash']), draft_key: key,
           publish_key: publishKey, draft_version: row['draft_version'], key_id: site.authority.key_id,
@@ -358,7 +363,7 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
           id: binding.article_id, content_id: binding.content_id, revision: binding.revision,
           intent_id: binding.intent_id, content_hash: binding.content_hash, snapshot_hash: binding.snapshot_hash,
           draft_version: binding.draft_version, external_approval_id: approval.approval_id,
-          url: site.authority.public_origin + '/fa/blog/' + String(body['slug']),
+          url: site.authority.public_origin + articleSiteRoutes(site.articleSite).article + String(body['slug']),
         });
       } catch (error) { return mapFailure(error); }
       finally { await session?.close().catch(() => undefined); }

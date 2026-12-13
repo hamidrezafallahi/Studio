@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { ConnectorContext, PublishInput, ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createCmsConnector, CONTENT_PROTOCOL, CONTENT_MCP_PROFILE, type CmsFetch,
   type ContentMcpSessionFactory, articleApprovalMessage, articleReceiptHash, readArticleAuthority, signArticleApproval } from './index.ts';
-import { MCP_TOOLS, resourceOnlyMcpFetch, readMcpEnvelope } from './mcp-profile.ts';
+import { MCP_TOOLS, resourceOnlyMcpFetch, readMcpEnvelope, articleSiteRoutes, type ArticleSite } from './mcp-profile.ts';
 
 const origin = 'https://mcp.example.invalid', resource = origin + '/mcp/service', issuer = origin + '/api/service-identity/';
 const client = 'studio-mcp-test', now = new Date('2026-12-11T00:00:00Z');
@@ -28,7 +28,9 @@ function input(ctx: ConnectorContext): PublishInput {
 }
 type Row = Record<string, unknown>;
 function fixture(opts: { wrongIssuer?: boolean; wrongClient?: boolean; extraTool?: boolean; loseDraft?: boolean;
-  hideReceipt?: boolean; signed?: boolean; losePublish?: boolean } = {}) {
+  hideReceipt?: boolean; signed?: boolean; losePublish?: boolean; site?: ArticleSite; origin?: string } = {}) {
+  const origin = opts.origin ?? 'https://mcp.example.invalid', resource = origin + '/mcp/service';
+  const routes = articleSiteRoutes(opts.site), issuer = origin + routes.issuer;
   const calls: string[] = [], tools: string[] = [], records = new Map<string, Row>();
   let closes = 0, tokens = 0;
   const envelope = (payload: Row, status = 200) => ({ isError: status >= 400,
@@ -42,10 +44,10 @@ function fixture(opts: { wrongIssuer?: boolean; wrongClient?: boolean; extraTool
     calls.push(url.pathname);
     if (url.pathname === '/.well-known/oauth-protected-resource/mcp/service')
       return Response.json({ resource, authorization_servers: [issuer], bearer_methods_supported: ['header'] });
-    if (url.pathname === '/.well-known/oauth-authorization-server/api/service-identity/')
+    if (url.pathname === routes.metadata)
       return Response.json({ issuer: opts.wrongIssuer ? 'https://other.invalid/' : issuer,
         token_endpoint: issuer + 'token', grant_types_supported: ['client_credentials'] });
-    if (url.pathname === '/api/service-identity/token') {
+    if (url.pathname === routes.issuer + 'token') {
       tokens++;
       const form = new URLSearchParams(String(init.body));
       assert.equal(form.get('resource'), resource);
@@ -64,7 +66,7 @@ function fixture(opts: { wrongIssuer?: boolean; wrongClient?: boolean; extraTool
         tools.push(name);
         if (name === 'content_health') return envelope({ ok: true, protocol: CONTENT_PROTOCOL, site_label: 'fixture',
           scopes: granted, draft_configured: true, publish_enabled: Boolean(opts.signed),
-          media_supported: false, approval_mode: 'signed_v1', approval_key_id: 'fixture-key' });
+          media_supported: false, approval_mode: opts.site === 'tobe' && !opts.signed ? 'unconfigured' : 'signed_v1', approval_key_id: opts.site === 'tobe' && !opts.signed ? null : 'fixture-key' });
         const request = args['request'] as Row;
         if (name === 'create_article_draft') {
           const key = String(request['idempotency_key']), body = request['input'] as Row;
@@ -84,7 +86,7 @@ function fixture(opts: { wrongIssuer?: boolean; wrongClient?: boolean; extraTool
           const approval = body['approval'] as SignedArticleApproval;
           const draft = [...records.values()].find(r => r['status'] === 'draft')!;
           const row = { ...draft, status: 'published', publish_key: key, external_approval_id: approval.approval_id,
-            published_at: now.toISOString(), url: origin + '/fa/blog/fixture-article' };
+            published_at: now.toISOString(), url: origin + routes.article + 'fixture-article' };
           records.set(key, row);
           if (opts.losePublish) throw Error('Lost after publish commit');
           return envelope(row);
@@ -127,6 +129,57 @@ describe('T05 typed MCP profile (injected session, not SDK/live proof)', () => {
     assert.equal(cap.find(c => c.action === 'article_publish')?.status, 'needs_access');
     assert.equal((await good.port.validateConnection(context({ mcp_url: origin + '/other' }))).ok, false);
     assert.equal(good.closed(), 2);
+  });
+  it('uses the operator-bound Tobe issuer and exact signed public article route without Luca fallback', async () => {
+    const origin = 'https://tobe.example.com', resource = origin + '/mcp/service';
+    const ctx = context({ base_url: origin });
+    const oldDest = process.env['STUDIO_CONTENT_MCP_DESTINATIONS'], oldAuth = process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+    const dir = await mkdtemp(join(tmpdir(), 'studio-tobe-key-')), path = join(dir, 'fixture.pem');
+    const keyPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    try {
+      await writeFile(path, keyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+      const grant = { workspace_id: ctx.connection.workspace_id, brand_id: ctx.connection.brand_id,
+        origin, resource, client_id: client, route: 'public', article_site: 'tobe' };
+      process.env['STUDIO_CONTENT_MCP_DESTINATIONS'] = JSON.stringify({ [ctx.connection.id]: grant });
+      const auth = { origin, resource, public_origin: origin, client_id: client, key_id: 'fixture-key',
+        private_key_path: path, article_site: 'tobe' };
+      process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = JSON.stringify({ [ctx.connection.id]: auth });
+      const authority = readArticleAuthority(ctx.connection.id, origin, client, resource)!;
+      const f = fixture({ origin, site: 'tobe', signed: true });
+      const approved: ConnectorContext = { ...ctx, authorizeArticlePublish: async binding => {
+        assert.equal(binding.public_url, origin + '/articles/fixture-article');
+        const approval = { id: 'fixture-approval', approver_id: 'fixture-owner', policy_revision: 1,
+          expires_at: new Date(now.getTime() + 60000) };
+        assert.equal(await signArticleApproval(authority, { ...binding, public_url: origin + '/fa/blog/fixture-article' }, approval, now), null);
+        const signed = await signArticleApproval(authority, binding, approval, now);
+        assert.ok(signed);
+        assert.ok(verify('sha256', articleApprovalMessage(binding, signed),
+          { key: keyPair.publicKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(signed.signature, 'base64')));
+        return signed;
+      } };
+      const result = await f.port.publish(approved, { ...input(ctx), action: 'article_publish' });
+      assert.equal(result.status, 'succeeded');
+      assert.equal(result.external_url, origin + '/articles/fixture-article');
+      assert.ok(f.calls.includes('/api/mcp-identity/token'));
+      assert.ok(!f.calls.some(p => p.includes('service-identity')));
+      process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = JSON.stringify({ [ctx.connection.id]: { ...auth, article_site: 'luca' } });
+      const before = f.tokens();
+      assert.equal((await f.port.validateConnection(ctx)).ok, false);
+      assert.equal(f.tokens(), before);
+      delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+      const draftOnly = fixture({ origin, site: 'tobe' });
+      assert.equal((await draftOnly.port.validateConnection(ctx)).ok, true);
+      assert.equal((await draftOnly.port.publish(ctx, input(ctx))).status, 'succeeded');
+      assert.equal((await draftOnly.port.publish(ctx, { ...input(ctx), action: 'article_publish' })).error_code, 'UNSUPPORTED_CAPABILITY');
+      assert.equal((await f.port.validateConnection({ ...ctx, connection: { ...ctx.connection, config: {
+        ...ctx.connection.config, article_site: 'tobe' } } })).ok, false);
+    } finally {
+      if (oldDest === undefined) delete process.env['STUDIO_CONTENT_MCP_DESTINATIONS'];
+      else process.env['STUDIO_CONTENT_MCP_DESTINATIONS'] = oldDest;
+      if (oldAuth === undefined) delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+      else process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'] = oldAuth;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
   it('unknown draft response reconciles only with matching structured receipt; no write replay', async () => {
     const f = fixture({ loseDraft: true }), ctx = context(), article = input(ctx);

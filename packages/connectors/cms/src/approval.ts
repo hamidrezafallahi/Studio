@@ -2,12 +2,13 @@ import { createHash, createPrivateKey, sign, constants } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
-import { MCP_RESOURCE_PATH } from './mcp-profile.ts';
+import { MCP_RESOURCE_PATH, articleSite, articleSiteRoutes, type ArticleSite } from './mcp-profile.ts';
 import { readRestrictedApprovalKey, serverApprovalPath } from './deployment-key.ts';
 
 export interface ArticleAuthority {
   origin: string;
   resource?: string;
+  article_site?: ArticleSite;
   public_origin: string;
   client_id: string;
   key_id: string;
@@ -34,7 +35,9 @@ export function readArticleAuthority(connectionId: string, origin: string, clien
         !exactHttpsOrigin(row.public_origin) || !id(row.key_id) || row.key_id.length > 64 ||
         typeof row.private_key_path !== 'string' || !isAbsolute(row.private_key_path) ||
         (process.env['STUDIO_PROFILE'] === 'server' && row.private_key_path !== serverApprovalPath(connectionId))) return null;
-    return { origin: row.origin, ...(resource ? { resource } : {}), public_origin: row.public_origin, client_id: clientId,
+    const site = articleSite(row.article_site);
+    if (!site || (!resource && site !== 'luca')) return null;
+    return { origin: row.origin, ...(site === 'tobe' ? { article_site: site } : {}), ...(resource ? { resource } : {}), public_origin: row.public_origin, client_id: clientId,
       key_id: row.key_id, private_key_path: row.private_key_path };
   } catch { return null; }
 }
@@ -61,7 +64,7 @@ export async function signArticleApproval(authority: ArticleAuthority, binding: 
       (binding.resource !== undefined && binding.resource !== binding.origin + MCP_RESOURCE_PATH) || authority.client_id !== binding.client_id ||
       authority.key_id !== binding.key_id) return null;
   if (binding.resource) {
-    const prefix = authority.public_origin + '/fa/blog/';
+    const prefix = authority.public_origin + articleSiteRoutes(authority.article_site).article;
     if (!binding.public_url?.startsWith(prefix) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(binding.public_url.slice(prefix.length)) ||
         binding.public_url.slice(prefix.length).length > 200) return null;
   }

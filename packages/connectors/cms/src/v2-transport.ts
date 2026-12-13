@@ -1,7 +1,7 @@
 import { lookup } from 'node:dns';
 import { request, type RequestOptions } from 'node:https';
 import { readFile } from 'node:fs/promises';
-import { MCP_METADATA_PATH, MCP_AUTH_METADATA_PATH, MCP_RESOURCE_PATH } from './mcp-profile.ts';
+import { MCP_METADATA_PATH, MCP_RESOURCE_PATH, articleSiteRoutes, type ArticleSite } from './mcp-profile.ts';
 import { BlockList, isIP } from 'node:net';
 import type { CmsFetch } from './index.ts';
 
@@ -86,15 +86,16 @@ export const isFixedPrivateV4 = (address: string): boolean =>
 
 /** Separate operator-owned fixed MCP route. Construct only after exact
  * deployment binding; never use for arbitrary URLs or general fetch. */
-export function fixedMcpHttps(origin: string, address: string, caPath: string): CmsFetch {
+export function fixedMcpHttps(origin: string, address: string, caPath: string, site: ArticleSite = 'luca'): CmsFetch {
   const root = new URL(origin);
   if (root.origin !== origin || root.protocol !== 'https:' || root.username || root.password ||
       isIP(root.hostname.replace(/^\[|\]$/g, '')) || !isFixedPrivateV4(address))
     throw Error('Invalid fixed MCP route');
+  const profile = articleSiteRoutes(site);
   const routes = new Map([
     [origin + MCP_METADATA_PATH, 'GET'],
-    [origin + MCP_AUTH_METADATA_PATH, 'GET'],
-    [origin + '/api/service-identity/token', 'POST'],
+    [origin + profile.metadata, 'GET'],
+    [origin + profile.issuer + 'token', 'POST'],
     [origin + MCP_RESOURCE_PATH, 'POST'],
   ]);
   return async (input, init) => {
@@ -105,7 +106,7 @@ export function fixedMcpHttps(origin: string, address: string, caPath: string): 
       if (!['accept','content-type','authorization','mcp-protocol-version','user-agent'].includes(name))
         throw Error('Fixed MCP header denied');
     }
-    const token = input === origin + '/api/service-identity/token';
+    const token = input === origin + profile.issuer + 'token';
     const rpc = input === origin + MCP_RESOURCE_PATH;
     if ((!rpc && headers.has('authorization')) ||
         (rpc && !headers.get('authorization')?.startsWith('Bearer ')) ||

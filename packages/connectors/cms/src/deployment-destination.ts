@@ -1,6 +1,6 @@
 import { assertPublicHttpsUrl, isTestOnlyHostname } from '@studio/security';
 import { isIP } from 'node:net';
-import { MCP_RESOURCE_PATH } from './mcp-profile.ts';
+import { MCP_RESOURCE_PATH, articleSite, type ArticleSite } from './mcp-profile.ts';
 import { fixedMcpHttps, isFixedPrivateV4, pinnedHttps } from './v2-transport.ts';
 import type { CmsFetch } from './index.ts';
 
@@ -11,8 +11,8 @@ const object = (v: unknown): Row | null => v !== null && typeof v === 'object' &
 
 /** Server operator policy, never tenant configuration. Missing/mismatched
  * binding grants nothing; the existing origin allowlist still applies. */
-export function readMcpDestination(connection: Connection, origin: string, clientId: string,
-  env: NodeJS.ProcessEnv = process.env): CmsFetch | null {
+export function readMcpDeployment(connection: Connection, origin: string, clientId: string,
+  env: NodeJS.ProcessEnv = process.env): { transport: CmsFetch; site: ArticleSite } | null {
   try {
     if (![connection.id, connection.workspace_id, connection.brand_id].every(deploymentUuid)) return null;
     const url = assertPublicHttpsUrl(origin);
@@ -25,11 +25,19 @@ export function readMcpDestination(connection: Connection, origin: string, clien
     if (!row || row['workspace_id'] !== connection.workspace_id || row['brand_id'] !== connection.brand_id ||
         row['origin'] !== origin || row['client_id'] !== clientId || row['resource'] !== origin + MCP_RESOURCE_PATH)
       return null;
-    const common = ['workspace_id','brand_id','origin','client_id','resource','route'];
+    const site = articleSite(row['article_site']);
+    if (!site) return null;
+    const common = ['workspace_id','brand_id','origin','client_id','resource','route',
+      ...(Object.hasOwn(row,'article_site') ? ['article_site'] : [])];
     const exact = (keys: string[]) => Object.keys(row).length === keys.length && keys.every(k => Object.hasOwn(row,k));
-    if (row['route'] === 'public' && exact(common)) return pinnedHttps;
+    if (row['route'] === 'public' && exact(common)) return { transport: pinnedHttps, site };
     if (row['route'] !== 'fixed_private' || !exact([...common,'address']) ||
         typeof row['address'] !== 'string' || !isFixedPrivateV4(row['address'])) return null;
-    return fixedMcpHttps(origin, row['address'], '/run/secrets/studio_mcp_ca_' + connection.id + '.pem');
+    return { transport: fixedMcpHttps(origin, row['address'], '/run/secrets/studio_mcp_ca_' + connection.id + '.pem', site), site };
   } catch { return null; }
+}
+
+export function readMcpDestination(connection: Connection, origin: string, clientId: string,
+  env: NodeJS.ProcessEnv = process.env): CmsFetch | null {
+  return readMcpDeployment(connection, origin, clientId, env)?.transport ?? null;
 }

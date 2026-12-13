@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
-import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, readMcpDeployment, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
@@ -252,7 +252,13 @@ export function createExecutionService(
     try {
       const origin = new URL(row.config['base_url']).origin;
       const resource = row.config['protocol'] === CONTENT_MCP_PROFILE ? origin + MCP_RESOURCE_PATH : undefined;
-      return readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+      const authority = readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+      if (resource && authority) {
+        const deployment = readMcpDeployment(row, origin, row.config['client_id']);
+        if ((authority.article_site === 'tobe' || deployment?.site === 'tobe') &&
+            deployment?.site !== (authority.article_site ?? 'luca')) return null;
+      }
+      return authority;
     }
     catch { return null; }
   }
@@ -261,7 +267,8 @@ export function createExecutionService(
     const authority = contentAuthority(row);
     return authority ? hashObject({ id: row.id, origin: authority.origin, client_id: authority.client_id,
       public_origin: authority.public_origin, key_id: authority.key_id, secret_ref: row.secret_ref,
-      ...(authority.resource ? { profile: CONTENT_MCP_PROFILE, resource: authority.resource } : {}) }) : null;
+      ...(authority.resource ? { profile: CONTENT_MCP_PROFILE, resource: authority.resource,
+        ...(authority.article_site === 'tobe' ? { article_site: 'tobe' } : {}) } : {}) }) : null;
   }
 
   function articleOperation(intent: IntentRow) {
@@ -316,7 +323,7 @@ export function createExecutionService(
       let slug: unknown;
       try { slug = JSON.parse(current.text)?.slug; } catch { return null; }
       if (typeof slug !== 'string' || slug.length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
-      const expectedPublicUrl = authority.public_origin + '/fa/blog/' + slug;
+      const expectedPublicUrl = authority.public_origin + articleSiteRoutes(authority.article_site).article + slug;
       if (binding.resource && binding.public_url !== expectedPublicUrl) return null;
       await faults.beforeArticleSign?.(intent.id);
       const signed = await signArticleApproval(authority, binding, {
