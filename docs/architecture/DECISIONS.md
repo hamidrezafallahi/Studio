@@ -74,7 +74,16 @@ T04-D01–D08 are proposed deployment decisions, not accepted implementation or 
 ## T05.2A — site-owned capabilities (2026-12-11)
 ADR-037 (implementation pending verification): CMS supports explicit content-article-v2 with OAuth client credentials alongside legacy v1. Studio is a consumer of site-owned REST business capabilities, not the owner of their architecture. MCP is optional for personal agents; no duplicate publishing business logic or arbitrary remote command dispatch. v2 connection health proves read only, publication requires independently trusted approval assertion; operator origin allowlist and DNS-pinned HTTPS. See [T05-STUDIO-CONTENT](../implementation/T05-STUDIO-CONTENT.md).
 
+ADR-038: explicit human approval plus per-client independent signature for the content v2 publish pilot. Operator-provisioned connection/destination binding, no model signing capability, no downgrade to site-admin or v1. See T05-STUDIO-CONTENT.md.
 
+
+## T05.ARCH.2 — MCP-first (owner-approved, 2026-12-11)
+Decision T05-ADR-MCP-FIRST supersedes ADR-037 only for new T05 site article integration: use a reusable typed MCP client/profile, not a bespoke REST adapter for each new site. ADR-038 security and all ActionIntent gates remain binding. Preserve historical CMS v1 and Zernio. Retire Luca content REST only after equivalent MCP acceptance and consumer audit. See [T05-MCP-FIRST](../implementation/T05-MCP-FIRST.md). Implementation not started; no dependency or deployment changes.
+
+
+T05.ARCH.2B.1: explicit MCP profile uses the same durable CMS article path and typed SDK seam, with resource-bound signing and intent hash; SDK composition remains disabled until approved dependency/lockfile and tests. No arbitrary tools or REST fallback. See [T05-MCP-CONNECTOR](../implementation/T05-MCP-CONNECTOR.md).
+
+<!-- T04.2 history integrated from master a67e776; original entries preserved below. -->
 ## T04.2 — backup/restore (2026-12-11)
 Proposed T04-D08 refinement: cold quiesced logical PostgreSQL + assets backup, authenticated encrypted data bundle, separately held Vault key and credentials, isolated restore with worker disabled and reconciliation before resume. Inner manifest v1 implemented as first slice; not proof of operational backup. Reject live overwrite, uncoordinated online snapshots and automatic replay. No schema migration. See [T04.2](../implementation/T04-BACKUP-RESTORE.md).
 
@@ -86,3 +95,14 @@ T04-D08 proposed refinement (T04.2B.1): use native age X25519 recipient encrypti
 - Linux-only operations, schema 0007 explicit reference contract; later migrations require review. Transaction-held SHARE/advisory locks + exported snapshot + two archive scans protect capture under exclusive operator maintenance, not hostile administrator/direct filesystem writer.
 - Approved recipient fingerprint + independently authenticated inventory canonical SHA and key-custody ID; no age sender-authentication claim. Private stable descriptors, bounded encrypted snapshots, no extra plaintext key file.
 - Restore structural verification compares locally reviewed migrations/ACL/RLS/roles and every supported asset reference against extracted bytes. Durable quarantine journal, stop-only incident recovery, no resume/cutover. Original Vault key verification, external action reconciliation and real data Linux acceptance remain separate owner gates. No T05 or production changes.
+
+## T05.T04-INTEGRATION — schema 0008 compatibility (2026-12-11)
+The combined T05 checkout explicitly supports schema 0008, with exact reviewed local migration checksums and retained 0007 asset reference semantics (0008 only adds the commitment function/trigger). Old 0007 bundles require the matching previously approved checkout. No automatic migration or version override during recovery. Missing receipt commitments remain unknown/manual; never infer or recreate evidence from backups or destination response. Restore remains quarantined, with full reference schema/ACL/RLS/role checks and no activation. Scoped combined independent review and T04.2H operational gates remain pending. See T05-MCP-SECURITY-REVIEW.md.
+
+
+## T05.2C.1 — isolated synthetic staging boundary (2026-12-11)
+Reuse existing Docker build/service definitions in a separate fresh project. Synthetic read-only MCP probe on internal network only; real connector destination policy unchanged. No operational activation until key/egress/owner gates. No broadened backup namespace or real data restore. See T05-DOCKER-STAGING.md.
+
+
+## T05.2C.2 — deployment key custody and controlled MCP routing (implementation / CI pending)
+Reuse tenant-scoped encrypted Vault credentials, fresh OAuth tokens, existing signed approval/receipt logic and pinned public transport. Server composition requires deployment-owned map per exact connection UUID, workspace/brand UUID, origin, resource and client, in addition to existing origin allowlist. Public mode retains original public-only socket lookup; separate fixed_private mode only exact four MCP/OAuth endpoints, RFC1918 fixed address, connection-derived CA file, original hostname TLS verification, bounded requests, no DNS/redirect/public fallback. Tenant cannot choose address/CA/route. Existing public SSRF guard unchanged; no generic private-network option. Linux server approval authority requires connection-derived file path, worker-owned regular 0400 key, no symlink, bounded descriptor read, zero temporary PEM. Existing local/test signature behavior preserved. Operator mount/host network isolation, Vault/remote credential rotation and revocation/drain procedure in T05-KEY-EGRESS.md; do not activate any real account. New focused unit tests and existing isolated synthetic probe use fixed transport for metadata/OAuth/authenticated MCP, no worker or writes. CI pending, no local Docker or full typecheck claimed. T05.2C.2 not closed: actual worker-only mount and Vault-to-connector private route/rotation/revocation staging proof and deployment egress enforcement remain pending. No new dependency/schema or Luca changes; no production/merge/publication. IR-SC01 and all T04.2H gates open. Remaining roadmap T05.2C.3 owner staging acceptance, T05.ARCH.2D REST retirement, T05.2D structured generation, T05.3 multi-site integration.

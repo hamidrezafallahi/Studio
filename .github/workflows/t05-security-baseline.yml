@@ -1,0 +1,110 @@
+# Test-only reproduction on exact pre-fix code; no runtime source edits or real providers.
+name: T05 security baseline reproduction
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'tests/security-repro/**'
+      - '.github/workflows/t05-security-baseline.yml'
+      - 'packages/data/migrations/0008_article_receipt_write_once.sql'
+permissions:
+  contents: read
+jobs:
+  studio-baseline:
+    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: fixed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4619b0565ca9035681f17b2207a28667ba249547
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - run: npm install --global pnpm@11.9.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: baseline
+      - name: Reproduce old authorization and upgrade populated schema
+        run: |
+          set -euo pipefail
+          python fixed/tests/security-repro/t05-baseline-fixtures.py studio baseline
+          export STUDIO_HOME="$(mktemp -d "$RUNNER_TEMP/t05-baseline.XXXXXXXX")"
+          export STUDIO_PG_PORT=54329
+          export T05_UPGRADE_MIGRATION_DIR="$GITHUB_WORKSPACE/fixed/packages/data/migrations"
+          cd baseline
+          node scripts/run-tests.ts --only tests/acceptance/t05-signed-content.test.ts | tee "$RUNNER_TEMP/ir01.log"
+          grep -F 'IR01 BASELINE REPRODUCED:' "$RUNNER_TEMP/ir01.log"
+          grep -F 'IR03 UPGRADE PASS:' "$RUNNER_TEMP/ir01.log"
+  luca-baseline:
+    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: t05_ci
+          POSTGRES_PASSWORD: t05-disposable-ci
+          POSTGRES_DB: studio_content_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U t05_ci -d studio_content_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      T05_CONTENT_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      Jwt__Key: t05-disposable-ci-signing-key-not-for-production-123456789012345678901234567890
+      Jwt__Issuer: t05-local
+      Jwt__Audience: t05-local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: fixed
+          persist-credentials: false
+      - name: Fetch exact baseline
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init luca
+          git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin ee1b9183c133d72f1b189411ec43bff3d61c4562
+          git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+          python fixed/tests/security-repro/t05-baseline-fixtures.py luca luca
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore BackEnd/OnlineShop.sln && dotnet build BackEnd/OnlineShop.sln --no-restore
+        working-directory: luca
+      - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Apply exact committed migrations
+        working-directory: luca
+        run: |
+          set -euo pipefail
+          dotnet ef migrations has-pending-model-changes --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+          dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+      - name: Reproduce public origin drift on old handler
+        working-directory: luca
+        run: |
+          set -euo pipefail
+          dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter 'FullyQualifiedName~Delegated_approval_is_bound_to_client_revision_destination_and_one_publication' --logger 'console;verbosity=detailed' --logger 'trx;LogFileName=ir02-baseline.trx' | tee "$RUNNER_TEMP/ir02.log"
+          grep -F 'IR02 BASELINE REPRODUCED:' "$RUNNER_TEMP/ir02.log"
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          paths = list(Path('BackEnd/Application.Tests/TestResults').rglob('ir02-baseline.trx'))
+          assert len(paths) == 1
+          c = ET.parse(paths[0]).getroot().find('.//{*}Counters')
+          assert c is not None and c.attrib['total'] == '2' and c.attrib['passed'] == '2'
+          PY

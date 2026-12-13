@@ -25,7 +25,12 @@ async function referenceSql(docker,pg,sql,signal){
   const tasks=[proc.done,pipeline(Readable.from([Buffer.from(sql)]),child.stdin,{signal})];
   try{await Promise.all(tasks);}catch(e){proc.cancel();await Promise.allSettled(tasks);throw e;}
 }
-export async function assertReviewedSchema({pg,query,docker,migrations,signal}){
+// A checkout supports only its explicitly reviewed schema. Old 0007 bundles
+// must use the matching reviewed T04.2 checkout; never migrate during recovery.
+export const REVIEWED_BACKUP_SCHEMA='0008';
+export async function assertReviewedMigrationHistory(migrations){
+  if(!Array.isArray(migrations)||migrations.at(-1)?.version!==REVIEWED_BACKUP_SCHEMA)
+    throw new Error('Backup/recovery requires reviewed schema '+REVIEWED_BACKUP_SCHEMA);
   const names=(await readdir(migrationDir)).filter(n=>/^\d{4}_[a-z0-9_]+\.sql$/.test(n)).sort();
   const scripts=[];
   for(const name of names){
@@ -34,6 +39,26 @@ export async function assertReviewedSchema({pg,query,docker,migrations,signal}){
   }
   if(JSON.stringify(scripts.map(({version,checksum})=>({version,checksum})))!==JSON.stringify(migrations))
     throw new Error('Recovery migration history differs from reviewed checkout');
+  return scripts;
+}
+
+// Non-secret structural checks only; never infer publication or fabricate evidence
+// for pre-sign/legacy rows without a commitment. The full restored schema is
+// separately compared against the migration reference.
+export async function assertArticleCommitmentContract(query,pg){
+  if(await query(pg,"SELECT count(*) FROM pg_trigger WHERE tgrelid='public.action_intents'::regclass AND tgname='action_intents_receipt_write_once' AND tgfoid='app.guard_article_receipt_commitment()'::regprocedure AND tgenabled='O' AND NOT tgisinternal")!=='1')
+    throw new Error('Article receipt write-once trigger missing or disabled');
+  if(await query(pg,`SELECT count(*) FROM action_intents WHERE target ? 'article_receipt_hash' AND (
+    jsonb_typeof(target) IS DISTINCT FROM 'object' OR
+    jsonb_typeof(target->'article_receipt_hash') IS DISTINCT FROM 'string' OR
+    (target->>'article_receipt_hash') !~ '^[0-9a-f]{64}$' OR
+    jsonb_typeof(target->'content_authority_binding') IS DISTINCT FROM 'string' OR
+    (target->>'content_authority_binding') !~ '^[0-9a-f]{64}$' OR
+    action_type<>'article_publish' OR channel<>'website' OR format<>'article' OR is_sample)`)!=='0')
+    throw new Error('Invalid stored article receipt commitment');
+}
+export async function assertReviewedSchema({pg,query,docker,migrations,signal}){
+  const scripts=await assertReviewedMigrationHistory(migrations);
   signal.throwIfAborted();
   await query(pg,"CREATE DATABASE "+reference+" OWNER studio_migrator TEMPLATE template0 ENCODING 'UTF8'",'postgres');
   {

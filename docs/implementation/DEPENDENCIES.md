@@ -51,3 +51,7 @@ MIT ۷۵ | ISC ۵ | Apache-2.0 ۴ | BSD-3-Clause ۴ | CC-BY-4.0 ۱ (دادهٔ c
 
 ## بازبینی
 هر ارتقا: خواندن changelog، اجرای `pnpm test`، به‌روزرسانی این جدول و ثبت تاریخ. بازبینی دوره‌ای بعدی: 2026-12-11.
+
+
+## T05.ARCH.2B.2 — MCP client (2026-12-11)
+- @modelcontextprotocol/client 2.4.0 (Apache-2.0), CMS connector only; exact version catalog, CI generated lock. Registry publication 2026-10-23T18:21:05.614Z. v2.5.0 is ineligible under seven-day policy on Dec 11. New direct/core and ten transitive packages (cross-spawn, eventsource, eventsource-parser, jose, pkce-challenge, isexe, path-key, shebang-command, shebang-regex, which); lock has 136 package entries. New licenses Apache-2.0, MIT, ISC. CI preflight 48814097970 artifact 16537913141 includes metadata, audit (zero reported), license report and exact diff. No changes to minimumReleaseAge or allowBuilds. Frozen runtime CI and protocol regression tests required; bundled validator is not trusted with remote schemas. See T05-MCP-CONNECTOR.md.

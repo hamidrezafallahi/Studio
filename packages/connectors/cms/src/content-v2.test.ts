@@ -26,7 +26,7 @@ function input(context: ConnectorContext): PublishInput {
       translations: { fa, en: null } }), hash: 'a'.repeat(64), media: [] } };
 }
 function fixture(opts: { wrongClient?: boolean; protocol?: string; rejectToken?: boolean; downOnWrite?: boolean;
-  changed?: boolean; publishReceipt?: boolean; noAuthor?: boolean; redirect?: boolean } = {}) {
+  changed?: boolean; publishReceipt?: boolean; noAuthor?: boolean; redirect?: boolean; writeStatus?: number } = {}) {
   const calls: string[] = [];
   const records = new Map<string, Record<string, unknown>>();
   let tokens = 0;
@@ -64,6 +64,7 @@ function fixture(opts: { wrongClient?: boolean; protocol?: string; rejectToken?:
         content_id: body.content_id, revision: body.revision, intent_id: body.intent_id, content_hash: body.content_hash,
         snapshot_hash: 'b'.repeat(64), draft_key: key, publish_key: null, published_at: null, url: null });
       if (opts.downOnWrite) throw Error('fixture connection lost after commit');
+      if (opts.writeStatus) return Response.json({}, { status: opts.writeStatus });
       return Response.json({ ...records.get(key), ...(opts.publishReceipt ? { status: 'published' } : {}),
         ...(opts.changed ? { content_hash: 'c'.repeat(64) } : {}) }, { status: 201 });
     }
@@ -129,6 +130,16 @@ describe('content-article-v2 (mock only)', () => {
       assert.equal(calls.filter(c => c === 'POST /api/content/v2/articles').length, 1);
     }
     assert.equal((await fixture().port.getOperationStatus(context, { action: 'draft_write', idempotency_key: payload.idempotency_key })).status, 'unknown');
+  });
+  it('treats ambiguous gateway write statuses as unknown even when the draft was committed', async () => {
+    for (const writeStatus of [404, 429]) {
+      const { port, records, calls } = fixture({ writeStatus });
+      const context = ctx(), payload = input(context);
+      assert.equal((await port.publish(context, payload)).status, 'unknown');
+      assert.equal(records.size, 1);
+      assert.equal(calls.filter(c => c === 'POST /api/content/v2/articles').length, 1);
+      assert.equal((await port.getOperationStatus(context, { action: 'draft_write', idempotency_key: payload.idempotency_key })).status, 'succeeded');
+    }
   });
   it('rejects non-public IP destinations for the actual socket lookup', () => {
     for (const address of ['127.0.0.1','10.0.0.1','169.254.169.254','100.64.0.1','192.168.1.1','192.0.2.1','::1','::ffff:127.0.0.1'])

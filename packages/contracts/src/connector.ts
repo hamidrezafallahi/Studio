@@ -186,6 +186,36 @@ export const ReplyInput = z.strictObject({
 });
 export type ReplyInput = z.infer<typeof ReplyInput>;
 
+/** Internal execution-only capability. Not a public API schema or an LLM tool. */
+export interface ArticlePublishBinding {
+  origin: string;
+  /** MCP resource URI is the signature audience; absent for legacy REST. */
+  resource?: string;
+  /** Exact public URL derived from the approved slug and operator authority; required for MCP v2 signature. */
+  public_url?: string;
+  client_id: string;
+  article_id: string;
+  content_id: string;
+  revision: number;
+  intent_id: string;
+  content_hash: string;
+  snapshot_hash: string;
+  draft_key: string;
+  publish_key: string;
+  draft_version: string;
+  key_id: string;
+}
+export interface SignedArticleApproval {
+  key_id: string;
+  approval_id: string;
+  approver_id: string;
+  policy_revision: number;
+  draft_version: string;
+  issued_at: number;
+  expires_at: number;
+  signature: string;
+}
+
 /** آنچه adapter از یک اتصال می‌بیند. راز فقط از resolveSecret و فقط داخل adapter خوانده می‌شود. */
 export interface ConnectorContext {
   readonly connection: {
@@ -198,6 +228,11 @@ export interface ConnectorContext {
   };
   /** مقدار راز را برمی‌گرداند؛ نتیجه نباید log، ذخیره یا به مدل داده شود. */
   readonly resolveSecret: () => Promise<string | null>;
+  /** Worker-only callbacks: never populated from user/model JSON. */
+  readonly authorizeArticlePublish?: (binding: ArticlePublishBinding) => Promise<SignedArticleApproval | null>;
+  readonly articleOperation?: Pick<ArticlePublishBinding, 'intent_id' | 'content_id' | 'revision' | 'content_hash'>;
+  /** Durable worker-only SHA-256 of exact expected publication receipt; absent for pre-upgrade intents. */
+  readonly articleReceiptHash?: string;
   /**
    * خواندن بایت دارایی از فروشگاه مستأجر. مسیر فایل سیستم پذیرفته نمی‌شود.
    * نبود دارایی یا برند دیگر باید null برگردد، نه فایل خارج از محدوده.
