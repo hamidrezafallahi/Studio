@@ -1,0 +1,132 @@
+name: T05 MCP cross-runtime acceptance
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'tests/cross-runtime/**'
+      - 'packages/connectors/cms/**'
+      - 'packages/orchestration/src/**'
+      - 'packages/contracts/src/**'
+      - 'packages/data/migrations/**'
+      - 'packages/data/src/repos/identity.ts'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/t05-mcp-cross-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  wire:
+    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: t05_ci
+          POSTGRES_PASSWORD: t05-disposable-ci
+          POSTGRES_DB: studio_content_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U t05_ci -d studio_content_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      ConnectionStrings__ServiceIdentity: Host=127.0.0.1;Port=5432;Database=service_identity_ci;Username=t05_ci;Password=t05-disposable-ci
+      T05_CONTENT_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      T05_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=service_identity_ci;Username=t05_ci;Password=t05-disposable-ci
+      Jwt__Key: t05-disposable-ci-signing-key-not-for-production-123456789012345678901234567890
+      Jwt__Issuer: t05-local
+      Jwt__Audience: t05-local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: studio
+          persist-credentials: false
+      - name: Fetch exact public Luca commit without submodules
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init luca
+          git -C luca remote add origin https://github.com/hamidrezafallahi/luca-dev.git
+          git -C luca -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin 0dc5e84db4134216e356b795d4a941e95d485611
+          git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+      - name: Verify pinned revisions
+        run: |
+          test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git -C luca rev-parse HEAD)" = "0dc5e84db4134216e356b795d4a941e95d485611"
+          git -C studio rev-parse HEAD
+          git -C luca rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm install --global pnpm@11.9.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: studio
+      - run: pnpm typecheck && pnpm contracts:check
+        working-directory: studio
+      - name: Prepare disposable databases and certificate
+        run: |
+          set -euo pipefail
+          docker exec "${{ job.services.postgres.id }}" createdb -U t05_ci service_identity_ci
+          dir="$(mktemp -d "$RUNNER_TEMP/t05-wire.XXXXXXXX")"
+          chmod 700 "$dir"
+          echo "T05_WIRE_DIR=$dir" >> "$GITHUB_ENV"
+          echo "T05_STUDIO_ROOT=$GITHUB_WORKSPACE/studio" >> "$GITHUB_ENV"
+          echo "STUDIO_HOME=$dir/studio-home" >> "$GITHUB_ENV"
+          echo "STUDIO_PG_PORT=54329" >> "$GITHUB_ENV"
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj '/CN=t05-wire.example.invalid' -addext 'subjectAltName=DNS:t05-wire.example.invalid' -keyout "$dir/tls.key" -out "$dir/tls.crt" >/dev/null 2>&1
+          cp studio/tests/cross-runtime/StudioCrossRuntimeTests.cs luca/BackEnd/Application.Tests/StudioCrossRuntimeTests.cs
+      - name: Build actual Luca with isolated test fixture
+        working-directory: luca
+        run: |
+          dotnet restore BackEnd/OnlineShop.sln
+          dotnet build BackEnd/OnlineShop.sln --no-restore
+          dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Apply committed migrations and verify model drift
+        working-directory: luca
+        run: |
+          set -euo pipefail
+          for context in AppDbContext ServiceIdentityDbContext; do
+            dotnet ef migrations has-pending-model-changes --no-build --context "$context" --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+            dotnet ef database update --no-build --context "$context" --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+          done
+      - name: Execute actual TLS cross-runtime acceptance (no skip)
+        working-directory: luca
+        run: |
+          set -euo pipefail
+          dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter 'FullyQualifiedName~StudioCrossRuntimeTests' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=t05-wire.trx'
+          test -f "$T05_WIRE_DIR/wire-evidence.json"
+          python - <<'PY'
+          import json, xml.etree.ElementTree as ET
+          from pathlib import Path
+          import os
+          trx = list(Path('BackEnd/Application.Tests/TestResults').rglob('t05-wire.trx'))
+          assert len(trx) == 1
+          root = ET.parse(trx[0]).getroot()
+          counters = root.find('.//{*}Counters')
+          assert counters is not None
+          assert counters.attrib['total'] == '1' and counters.attrib['passed'] == '1'
+          e = json.loads((Path(os.environ['T05_WIRE_DIR'])/'wire-evidence.json').read_text())
+          assert (e['draftRequests'], e['publishRequests'], e['successfulPublishRequests']) == (18,12,1)
+          assert (e['localDenials'], e['deniedRequests']) == (6,11)
+          assert e['publicIsolation'] and e['tenantIsolation'] and e['sameTokenRestored']
+          assert e['contradictoryReceipts'] == 1 and e['committedBeforeSend'] == 12
+          assert len(set(e['observed'])) == 11
+          print('Cross-runtime acceptance: 1/1 passed; 18 draft requests, 12 publish attempts, 11 denied, 1 actual publication; 6 local denials')
+          PY
+      - name: Clean ephemeral keys and fixture
+        if: always()
+        run: |
+          if [ -n "${T05_WIRE_DIR:-}" ] && [[ "$T05_WIRE_DIR" == "$RUNNER_TEMP"/t05-wire.* ]]; then
+            rm -rf -- "$T05_WIRE_DIR"
+          fi
