@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile, chmod, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readMcpDestination } from './deployment-destination.ts';
+import { readMcpDestination, readMcpDeployment } from './deployment-destination.ts';
 import { fixedMcpHttps, isPublicV4, pinnedHttps } from './v2-transport.ts';
 import { readRestrictedApprovalKey, serverApprovalPath } from './deployment-key.ts';
 
@@ -16,6 +16,11 @@ it('server MCP operator grant binds exact connection, tenant, client and resourc
   const env = (row: object) => ({ STUDIO_CONTENT_MCP_DESTINATIONS: JSON.stringify({ [connection.id]: row }) });
   assert.equal(readMcpDestination(connection, origin, client, {}), null);
   assert.equal(readMcpDestination(connection, origin, client, env(base)), pinnedHttps);
+  assert.equal(readMcpDeployment(connection, origin, client, env({ ...base, article_site: 'tobe' }))?.site, 'tobe');
+  assert.equal(readMcpDeployment(connection, origin, client, env({ ...base, article_site: 'unknown' })), null);
+  const tobeRoute = fixedMcpHttps(origin, '172.18.0.5', '/nonexistent/fixture-ca', 'tobe');
+  await assert.rejects(tobeRoute(origin + '/api/service-identity/token', { method: 'POST', redirect: 'error' }), /destination denied/);
+  await assert.rejects(tobeRoute(origin + '/api/mcp-identity/token', { method: 'POST', redirect: 'error' }), /request denied/);
   for (const c of [{ ...connection, id: randomUUID() }, { ...connection, brand_id: randomUUID() },
     { ...connection, workspace_id: randomUUID() }]) assert.equal(readMcpDestination(c, origin, client, env(base)), null);
   assert.equal(readMcpDestination(connection, origin, 'other-client', env(base)), null);

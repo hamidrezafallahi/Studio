@@ -5,6 +5,12 @@ export const MCP_RESOURCE_PATH = '/mcp/service';
 export const MCP_METADATA_PATH = '/.well-known/oauth-protected-resource/mcp/service';
 export const MCP_ISSUER_PATH = '/api/service-identity/';
 export const MCP_AUTH_METADATA_PATH = '/.well-known/oauth-authorization-server/api/service-identity/';
+export type ArticleSite = 'luca' | 'tobe';
+export const articleSite = (value: unknown): ArticleSite | null =>
+  value === undefined || value === 'luca' ? 'luca' : value === 'tobe' ? 'tobe' : null;
+export const articleSiteRoutes = (site: ArticleSite = 'luca') => site === 'tobe'
+  ? { issuer: '/api/mcp-identity/', metadata: '/.well-known/oauth-authorization-server/api/mcp-identity/', article: '/articles/' }
+  : { issuer: MCP_ISSUER_PATH, metadata: MCP_AUTH_METADATA_PATH, article: '/fa/blog/' };
 export const MCP_TOOLS = ['content_health', 'create_article_draft', 'publish_article', 'get_operation_status'] as const;
 export type ContentMcpTool = typeof MCP_TOOLS[number];
 export type ContentMcpArguments = Record<string, unknown>;
@@ -31,8 +37,8 @@ type Row = Record<string, unknown>;
 export const mcpObject = (value: unknown): Row | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : null;
 
-export function isApprovedMcpMetadata(resource: string, metadata: Row, issuerMetadata: Row): boolean {
-  const origin = new URL(resource).origin, issuer = origin + MCP_ISSUER_PATH;
+export function isApprovedMcpMetadata(resource: string, metadata: Row, issuerMetadata: Row, site: ArticleSite = 'luca'): boolean {
+  const origin = new URL(resource).origin, issuer = origin + articleSiteRoutes(site).issuer;
   return resource === origin + MCP_RESOURCE_PATH &&
     metadata['resource'] === resource &&
     Array.isArray(metadata['authorization_servers']) &&
