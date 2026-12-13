@@ -1,0 +1,97 @@
+name: B-MCP-07C Tobe Studio cross-runtime
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'tests/cross-runtime/TobeStudioCrossRuntimeTests.cs'
+      - 'tests/cross-runtime/tobe-wire-ci.test.ts'
+      - '.github/workflows/b-mcp-tobe-cross-runtime.yml'
+      - 'packages/connectors/cms/**'
+      - 'packages/orchestration/src/execution.ts'
+permissions:
+  contents: read
+jobs:
+  tobe-wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tobe_wire_ci
+          POSTGRES_PASSWORD: disposable-wire-ci-only
+          POSTGRES_DB: tobe_wire_content_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tobe_wire_ci -d tobe_wire_content_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TOBE_WIRE_CONTENT_CONNECTION: Host=127.0.0.1;Port=5432;Database=tobe_wire_content_ci;Username=tobe_wire_ci;Password=disposable-wire-ci-only
+      TOBE_WIRE_IDENTITY_CONNECTION: Host=127.0.0.1;Port=5432;Database=tobe_wire_identity_ci;Username=tobe_wire_ci;Password=disposable-wire-ci-only
+      TOBE_PIN: 9539fdf78e5b57d97963e25125590ac8d4016c50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: studio
+          persist-credentials: false
+      - name: Fetch exact reviewed Tobe candidate
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init tobe
+          git -C tobe remote add origin https://github.com/hamidrezafallahi/tobe-dev.git
+          git -C tobe -c credential.helper= fetch --no-tags --no-recurse-submodules --depth=1 origin "$TOBE_PIN"
+          git -C tobe -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
+          test "$(git -C tobe rev-parse HEAD)" = "$TOBE_PIN"
+          test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - run: npm install --global pnpm@11.9.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: studio
+      - name: Prepare disposable PostgreSQL and TLS
+        run: |
+          set -euo pipefail
+          docker exec "${{ job.services.postgres.id }}" createdb -U tobe_wire_ci tobe_wire_identity_ci
+          dir="$(mktemp -d "$RUNNER_TEMP/tobe-wire.XXXXXXXX")"
+          chmod 700 "$dir"
+          echo "TOBE_WIRE_DIR=$dir" >> "$GITHUB_ENV"
+          echo "TOBE_STUDIO_ROOT=$GITHUB_WORKSPACE/studio" >> "$GITHUB_ENV"
+          echo "STUDIO_HOME=$dir/studio-home" >> "$GITHUB_ENV"
+          echo "STUDIO_PG_PORT=54329" >> "$GITHUB_ENV"
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj '/CN=tobe-wire.example.com' -addext 'subjectAltName=DNS:tobe-wire.example.com' -keyout "$dir/tls.key" -out "$dir/tls.crt" >/dev/null 2>&1
+          cp studio/tests/cross-runtime/TobeStudioCrossRuntimeTests.cs tobe/BackEnd/Tests/TobeStudioCrossRuntimeTests.cs
+      - name: Real Kestrel OAuth, migrations, MCP SDK, Studio worker and revision wire
+        working-directory: tobe
+        run: |
+          set -euo pipefail
+          dotnet test BackEnd/Tests/LanguageInstitute.Tests.csproj --configuration Release --filter 'FullyQualifiedName~TobeStudioCrossRuntimeTests' --logger 'console;verbosity=normal' --logger 'trx;LogFileName=tobe-wire.trx'
+          test -f "$TOBE_WIRE_DIR/tobe-wire-evidence.json"
+          python - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          trx = list(Path('BackEnd/Tests/TestResults').rglob('tobe-wire.trx'))
+          assert len(trx) == 1
+          counters = ET.parse(trx[0]).getroot().find('.//{*}Counters')
+          assert counters is not None and counters.attrib['total'] == '1' and counters.attrib['passed'] == '1'
+          e = json.loads((Path(os.environ['TOBE_WIRE_DIR'])/'tobe-wire-evidence.json').read_text())
+          assert (e['draftRequests'], e['publishRequests']) == (1, 1)
+          assert e['operationRequests'] >= 1
+          assert all(e[k] for k in ('committedBeforeSend','draftHidden','lost','lifecyclePublished'))
+          print('B-MCP-07C cross-runtime: 1/1 passed; worker publication once, reconciliation, lifecycle replacement')
+          PY
+      - name: Remove ephemeral fixture
+        if: always()
+        run: |
+          if [ -n "${TOBE_WIRE_DIR:-}" ] && [[ "$TOBE_WIRE_DIR" == "$RUNNER_TEMP"/tobe-wire.* ]]; then
+            rm -rf -- "$TOBE_WIRE_DIR"
+          fi
