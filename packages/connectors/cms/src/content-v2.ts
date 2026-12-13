@@ -265,10 +265,11 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
         throw new RemoteFailure('AUTH_EXPIRED');
     }
     const health = site.resource ? await callMcp(site, session!, 'content_health', {}) : await get(ctx, site, '/api/content/v2/health', access);
+    const draftOnlyTobe = site.articleSite === 'tobe' && !site.authority && health['approval_mode'] === 'unconfigured' && health['publish_enabled'] === false;
     if (health['ok'] !== true || health['protocol'] !== CONTENT_PROTOCOL ||
         !Array.isArray(health['scopes']) || !requiredScopes.every(s => (health['scopes'] as unknown[]).includes(s)) ||
-        (site.resource && ((health['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))) || health['approval_mode'] !== 'signed_v1')) ||
-        health['media_supported'] !== false || !['site_admin', 'signed_v1'].includes(String(health['approval_mode'])))
+        (site.resource && ((health['scopes'] as unknown[]).some(s => !requiredScopes.includes(String(s))) || (health['approval_mode'] !== 'signed_v1' && !draftOnlyTobe))) ||
+        health['media_supported'] !== false || (!['site_admin', 'signed_v1'].includes(String(health['approval_mode'])) && !draftOnlyTobe))
       throw new RemoteFailure('VALIDATION_FAILED');
     return { site, label: typeof health['site_label'] === 'string' ? health['site_label'].slice(0,200) : new URL(site.origin).hostname,
       draftConfigured: health['draft_configured'] === true,

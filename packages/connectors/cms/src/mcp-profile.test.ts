@@ -66,7 +66,7 @@ function fixture(opts: { wrongIssuer?: boolean; wrongClient?: boolean; extraTool
         tools.push(name);
         if (name === 'content_health') return envelope({ ok: true, protocol: CONTENT_PROTOCOL, site_label: 'fixture',
           scopes: granted, draft_configured: true, publish_enabled: Boolean(opts.signed),
-          media_supported: false, approval_mode: 'signed_v1', approval_key_id: 'fixture-key' });
+          media_supported: false, approval_mode: opts.site === 'tobe' && !opts.signed ? 'unconfigured' : 'signed_v1', approval_key_id: opts.site === 'tobe' && !opts.signed ? null : 'fixture-key' });
         const request = args['request'] as Row;
         if (name === 'create_article_draft') {
           const key = String(request['idempotency_key']), body = request['input'] as Row;
@@ -166,6 +166,11 @@ describe('T05 typed MCP profile (injected session, not SDK/live proof)', () => {
       const before = f.tokens();
       assert.equal((await f.port.validateConnection(ctx)).ok, false);
       assert.equal(f.tokens(), before);
+      delete process.env['STUDIO_CONTENT_APPROVAL_AUTHORITIES'];
+      const draftOnly = fixture({ origin, site: 'tobe' });
+      assert.equal((await draftOnly.port.validateConnection(ctx)).ok, true);
+      assert.equal((await draftOnly.port.publish(ctx, input(ctx))).status, 'succeeded');
+      assert.equal((await draftOnly.port.publish(ctx, { ...input(ctx), action: 'article_publish' })).error_code, 'UNSUPPORTED_CAPABILITY');
       assert.equal((await f.port.validateConnection({ ...ctx, connection: { ...ctx.connection, config: {
         ...ctx.connection.config, article_site: 'tobe' } } })).ok, false);
     } finally {

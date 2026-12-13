@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
-import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, readMcpDeployment, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
@@ -252,7 +252,13 @@ export function createExecutionService(
     try {
       const origin = new URL(row.config['base_url']).origin;
       const resource = row.config['protocol'] === CONTENT_MCP_PROFILE ? origin + MCP_RESOURCE_PATH : undefined;
-      return readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+      const authority = readArticleAuthority(row.id, origin, row.config['client_id'], resource);
+      if (resource && authority) {
+        const deployment = readMcpDeployment(row, origin, row.config['client_id']);
+        if ((authority.article_site === 'tobe' || deployment?.site === 'tobe') &&
+            deployment?.site !== (authority.article_site ?? 'luca')) return null;
+      }
+      return authority;
     }
     catch { return null; }
   }
