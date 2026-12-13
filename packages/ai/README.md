@@ -9,3 +9,6 @@ RAG فقط از brand_id فعال و منابع مجاز. chunk دارای sourc
 مکالمهٔ مالک به Intent تبدیل شود؛ tool output خارجی هم untrusted است. context برند A به B وارد نشود.
 پیاده‌سازی M3.1: حالت `free_api` با OpenRouter (`src/openrouter.ts`) با شناسه‌های «:free» یا `openrouter/free`؛ مدل محدود یا قطع → مدل بعدی → تولید قالبی. هزینهٔ گزارش‌شدهٔ غیرصفر کل تولید را متوقف می‌کند (A23). کلید فقط از `STUDIO_HOME/.env` و در scrubber log. خروجی مدل یک بار اصلاح می‌شود. ارزیابی دستی کیفیت فارسی: `pnpm eval:text [brand] [format] [pillar]`.
 پذیرش: سؤال بدون مدرک جواب قطعی نسازد؛ prompt تزریقی دسترسی tool را تغییر ندهد؛ توقف بودجه واقعی.
+
+
+T03.3.1 adds an internal `createSelectedModelSession` for explicit template or a single free OpenRouter model. It takes a server-provided scoped secret resolver, does not implicitly fall back, requires reported zero cost and rejects a different concrete returned model. The selection is not exposed or persisted yet; the legacy gateway remains unchanged for existing callers. Provider-side zero-spend limits remain mandatory.

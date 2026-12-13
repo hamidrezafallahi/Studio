@@ -23,6 +23,8 @@ export interface OpenRouterOptions {
   /** مهلت هر درخواست (میلی‌ثانیه). */
   timeoutMs?: number;
   maxTokens?: number;
+  /** Explicit selections must have an actual model identity in the response. */
+  requireReportedModel?: boolean;
   /** تزریق در آزمون. */
   fetch?: typeof fetch;
   /** عنوان برنامه در داشبورد OpenRouter. */
@@ -59,6 +61,7 @@ export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvi
     try {
       response = await doFetch(`${OPENROUTER_API}/chat/completions`, {
         method: 'POST',
+        redirect: 'error',
         headers,
         signal,
         body: JSON.stringify({
@@ -98,6 +101,9 @@ export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvi
     if (body.error) return { retry: `${model}: ${String(body.error.code ?? 'error')}` };
     const text = body.choices?.[0]?.message?.content?.trim() ?? '';
     if (!text) return { retry: `${model}: پاسخ خالی (${body.choices?.[0]?.finish_reason ?? 'نامعلوم'})` };
+    if (options.requireReportedModel && (typeof body.model !== 'string' || !body.model.trim())) {
+      throw new StudioError('PROVIDER_UNAVAILABLE', { message_fa: 'شناسهٔ واقعی مدل در پاسخ موجود نیست.' });
+    }
     return {
       text,
       model_id: body.model ?? model,
@@ -113,7 +119,7 @@ export function createOpenRouterProvider(options: OpenRouterOptions): ModelProvi
 
     async health() {
       try {
-        const response = await doFetch(`${OPENROUTER_API}/key`, { headers, signal: AbortSignal.timeout(10_000) });
+        const response = await doFetch(`${OPENROUTER_API}/key`, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
         if (!response.ok) return { ok: false, detail_fa: `کلید OpenRouter پذیرفته نشد (${response.status}).` };
         return { ok: true, detail_fa: `OpenRouter آماده است؛ فقط مدل‌های رایگان: ${models.join('، ')}` };
       } catch {
