@@ -16,7 +16,7 @@ const exactKeys = (value: Record<string, unknown> | null, keys: readonly string[
 /** Discovery is an untrusted description, never an executable schema. Bound the
  * walk and disallow remote references, resource identifiers and header hints.
  * Local JSON pointers from the C# exporter may be present but are not resolved. */
-function assertSafeSchema(value: unknown): void {
+export function assertSafeSchema(value: unknown): void {
   let nodes = 0;
   function walk(node: unknown, depth: number): void {
     if (++nodes > 4096 || depth > 32) throw Error('MCP schema limits exceeded');

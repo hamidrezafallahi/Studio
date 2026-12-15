@@ -6,7 +6,7 @@ import { request } from 'node:https';
 import { it } from 'node:test';
 import { contentRepo } from '@studio/data';
 import { hashContentRevision } from '@studio/domain';
-import { articleApprovalMessage, articleReceiptHash, CONTENT_MCP_PROFILE, createSdkContentMcpSession, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
+import { articleApprovalMessage, articleReceiptHash, CONTENT_MCP_PROFILE, createSdkContentMcpSession, callTobeEducation, educationApprovalMessage, type CmsFetch } from '../../packages/connectors/cms/src/index.ts';
 import type { ArticlePublishBinding, SignedArticleApproval } from '@studio/contracts';
 import { createHarness, newKey } from '../support/harness.ts';
 
@@ -303,9 +303,41 @@ it('B-MCP-07C actual Studio worker and Tobe wire: signed publication, reconcilia
     const retired = await owned('get_operation_status', { request: { operation_key: firstBinding.publish_key } }, access, 200, lifecycle);
     assert.equal(retired['status'], 'superseded');
     assert.equal(retired['url'], null);
+    // Real Studio connector, distinct education-only OAuth client and signed publication.
+    const education = env('TOBE_WIRE_EDUCATION'), educationConnection = randomUUID(), ws = randomUUID(), brand = randomUUID();
+    process.env['STUDIO_CONTENT_MCP_ORIGINS'] = origin;
+    process.env['STUDIO_CONTENT_MCP_DESTINATIONS'] = JSON.stringify({ [educationConnection]: {
+      workspace_id: ws, brand_id: brand, origin, resource, client_id: education, route: 'public', article_site: 'tobe' } });
+    const ctx = { connection: { id: educationConnection, workspace_id: ws, brand_id: brand, provider: 'cms',
+      external_account_id: null, config: { protocol: 'content-education-v1', base_url: origin, client_id: education } },
+      resolveSecret: async () => secret, now: () => new Date(), trace_id: randomUUID() };
+    const eduSlug = 'wire-education-' + randomUUID();
+    const draft = { title: 'Wire grammar', slug: eduSlug, summary: 'Wire summary', level: 'A1', body: 'Grammar text',
+      languageId: 1, practice: [{ prompt: 'Choose', options: ['One', 'Two'], correctIndex: 0 }] };
+    const created = await callTobeEducation(ctx, { tool: 'create_grammar_draft', input: draft }, { fetch: tls });
+    assert.equal(created.status, 201);
+    const eduId = Number(created.payload['id']);
+    const revised = await callTobeEducation(ctx, { tool: 'revise_grammar_draft', request: {
+      id: eduId, expectedSnapshot: String(created.payload['snapshot_hash']), input: { ...draft, body: 'Revised grammar text' } } }, { fetch: tls });
+    assert.equal(revised.status, 200);
+    const snapshot = String(revised.payload['snapshot_hash']), now = Math.floor(Date.now()/1000);
+    const approval = { keyId, approvalId: 'education-' + randomUUID(), approverId: 'fixture-owner',
+      issuedAt: now, expiresAt: now + 300, signature: '' };
+    approval.signature = sign('sha256', educationApprovalMessage(resource, education, 'grammar', eduId, snapshot, approval),
+      { key, padding: constants.RSA_PKCS1_PADDING }).toString('base64');
+    const publication = { tool: 'publish_owned_education' as const, request: { kind: 'grammar' as const, id: eduId,
+      expectedSnapshot: snapshot, approval } };
+    const publishedEducation = await callTobeEducation(ctx, publication, { fetch: tls });
+    assert.equal(publishedEducation.status, 200);
+    assert.equal(publishedEducation.payload['status'], 'published');
+    assert.equal((await callTobeEducation(ctx, publication, { fetch: tls })).status, 200);
+    const vocab = await callTobeEducation(ctx, { tool: 'create_vocabulary_draft',
+      input: { word: 'wire' + randomUUID(), meaning: 'Fixture meaning', level: 'A1', languageId: 1 } }, { fetch: tls });
+    assert.equal(vocab.status, 201);
+    assert.equal((await callTobeEducation(ctx, { tool: 'get_owned_education', request: { kind: 'vocabulary', id: Number(vocab.payload['id']) } }, { fetch: tls })).payload['status'], 'draft');
     await writeFile(env('TOBE_WIRE_EVIDENCE'), JSON.stringify({ workerId, firstId: String(first['id']), secondId: String(second['id']),
       publicSlug, workerSlug: slug, draftRequests, publishRequests, operationRequests, committedBeforeSend, draftHidden, lost,
-      lifecyclePublished: true }));
+      lifecyclePublished: true, educationPublished: true }));
   } finally { key.fill(0); }
   console.log('B_MCP_07C_TOBE_STUDIO_WIRE_COMPLETE');
 });

@@ -1,6 +1,7 @@
 using Api.AgentInterface;
 using LanguageInstitute.Application.Capabilities.AgentIdentity;
 using LanguageInstitute.Application.Capabilities.StudioArticles;
+using LanguageInstitute.Application.Capabilities.StudioEducation;
 using LanguageInstitute.Application.Features.Articles;
 using LanguageInstitute.Domain.Entities;
 using LanguageInstitute.Domain.Interfaces;
@@ -53,9 +54,10 @@ public sealed class TobeStudioCrossRuntimeTests
         const string origin = "https://tobe-wire.example.com:18443";
         const string resource = origin + "/mcp/service";
         const string keyId = "tobe-wire-fixture";
-        var client = "wire-" + Guid.NewGuid().ToString("N");
-        var reader = "read-" + Guid.NewGuid().ToString("N");
-        var lifecycle = "revision-" + Guid.NewGuid().ToString("N");
+        var client = "workload-wire-" + Guid.NewGuid().ToString("N");
+        var reader = "workload-read-" + Guid.NewGuid().ToString("N");
+        var lifecycle = "workload-revision-" + Guid.NewGuid().ToString("N");
+        var education = "workload-edu-" + Guid.NewGuid().ToString("N");
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         using var approvalKey = RSA.Create(2048);
         var keyPath = Path.Combine(dir, "approval-private.pem");
@@ -68,7 +70,7 @@ public sealed class TobeStudioCrossRuntimeTests
             using var certificate = X509Certificate2.CreateFromPemFile(Path.Combine(dir, "tls.crt"), Path.Combine(dir, "tls.key"));
             AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
             var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(content).Options;
-            int authorId;
+            int authorId, educationAuthorId;
             await using (var db = new AppDbContext(options))
             {
                 Assert.False(db.Database.HasPendingModelChanges());
@@ -83,6 +85,9 @@ public sealed class TobeStudioCrossRuntimeTests
                     username: "wire." + Guid.NewGuid().ToString("N"), isForeignNational: true);
                 db.Users.Add(author); await db.SaveChangesAsync();
                 authorId = author.Id;
+                var educationAuthor = User.Create(null, "synthetic-hash", "Wire education teacher", role.Id,
+                    username: "edu." + Guid.NewGuid().ToString("N"), isForeignNational: true);
+                db.Users.Add(educationAuthor); await db.SaveChangesAsync(); educationAuthorId = educationAuthor.Id;
             }
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = dir });
             builder.Configuration.Sources.Clear();
@@ -102,7 +107,12 @@ public sealed class TobeStudioCrossRuntimeTests
                 [$"StudioArticles:ApprovalKeys:{client}:PublicKeyPem"] = approvalKey.ExportSubjectPublicKeyInfoPem(),
                 [$"StudioArticles:ApprovalKeys:{lifecycle}:KeyId"] = keyId,
                 [$"StudioArticles:ApprovalKeys:{lifecycle}:PublicKeyPem"] = approvalKey.ExportSubjectPublicKeyInfoPem(),
-                [$"StudioArticles:RevisionClients:{lifecycle}"] = "true", [$"StudioArticles:LifecycleClients:{lifecycle}"] = "true"
+                [$"StudioArticles:RevisionClients:{lifecycle}"] = "true", [$"StudioArticles:LifecycleClients:{lifecycle}"] = "true",
+                ["AgentInterface:StudioEducationEnabled"] = "true", ["StudioEducation:PublishEnabled"] = "true",
+                [$"McpIdentity:WorkloadClients:{education}"] = "true", [$"StudioEducation:Clients:{education}"] = "true",
+                [$"StudioEducation:Authors:{education}"] = educationAuthorId.ToString(), [$"StudioEducation:PublishClients:{education}"] = "true",
+                [$"StudioEducation:ApprovalKeys:{education}:KeyId"] = keyId,
+                [$"StudioEducation:ApprovalKeys:{education}:PublicKeyPem"] = approvalKey.ExportSubjectPublicKeyInfoPem()
             });
             builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 18443, listen =>
             {
@@ -114,10 +124,15 @@ public sealed class TobeStudioCrossRuntimeTests
             builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
             builder.Services.AddScoped<IArticleRepository, ArticleRepository>();
             builder.Services.AddScoped<IUserRepository, UserRepository>();
+            builder.Services.AddScoped<IGrammarLessonRepository, GrammarLessonRepository>();
+            builder.Services.AddScoped<IVocabularyWordRepository, VocabularyWordRepository>();
+            builder.Services.AddScoped<IContentLanguageRepository, ContentLanguageRepository>();
+            builder.Services.AddScoped<ICourseRepository, CourseRepository>();
+            builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
             builder.Services.AddScoped<IStudioArticleWriteScope, StudioArticleWriteScope>();
             builder.Services.AddMediatR(o =>
             {
-                o.TypeEvaluator = type => type == typeof(StudioArticleHandler) || type == typeof(GetArticleBySlugQueryHandler);
+                o.TypeEvaluator = type => type == typeof(StudioArticleHandler) || type == typeof(StudioEducationHandler) || type == typeof(GetArticleBySlugQueryHandler);
                 o.RegisterServicesFromAssemblyContaining<StudioArticleHandler>();
             });
             Assert.True(McpOAuthHosting.AddWorkload(builder.Services, builder.Configuration, builder.Environment));
@@ -142,6 +157,8 @@ public sealed class TobeStudioCrossRuntimeTests
                 await manager.CreateAsync(WorkloadClients.Descriptor(client, secret, scopes, resource));
                 await manager.CreateAsync(WorkloadClients.Descriptor(reader, secret, [AgentScopes.ArticlesRead], resource));
                 await manager.CreateAsync(WorkloadClients.Descriptor(lifecycle, secret, scopes, resource));
+                await manager.CreateAsync(WorkloadClients.Descriptor(education, secret,
+                    [AgentScopes.EducationRead, AgentScopes.EducationDraftWrite, AgentScopes.EducationPublish], resource));
             }
             await app.StartAsync();
             try
@@ -161,6 +178,7 @@ public sealed class TobeStudioCrossRuntimeTests
                 start.Environment["TOBE_WIRE_CLIENT"] = client;
                 start.Environment["TOBE_WIRE_READER"] = reader;
                 start.Environment["TOBE_WIRE_LIFECYCLE"] = lifecycle;
+                start.Environment["TOBE_WIRE_EDUCATION"] = education;
                 start.Environment["TOBE_WIRE_SECRET"] = secret;
                 start.Environment["TOBE_WIRE_EVIDENCE"] = Path.Combine(dir, "tobe-wire-evidence.json");
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("Node fixture did not start.");
