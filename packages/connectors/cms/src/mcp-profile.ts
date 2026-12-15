@@ -13,6 +13,11 @@ export const articleSiteRoutes = (site: ArticleSite = 'luca') => site === 'tobe'
   : { issuer: MCP_ISSUER_PATH, metadata: MCP_AUTH_METADATA_PATH, article: '/fa/blog/' };
 export const MCP_TOOLS = ['content_health', 'create_article_draft', 'publish_article', 'get_operation_status'] as const;
 export type ContentMcpTool = typeof MCP_TOOLS[number];
+export const EDUCATION_MCP_READ = ['list_owned_education', 'get_owned_education', 'check_education_duplicate'] as const;
+export const EDUCATION_MCP_DRAFT = ['create_grammar_draft', 'create_vocabulary_draft', 'revise_grammar_draft', 'revise_vocabulary_draft'] as const;
+export const EDUCATION_MCP_PUBLISH = ['publish_owned_education'] as const;
+export const EDUCATION_MCP_TOOLS = [...EDUCATION_MCP_READ, ...EDUCATION_MCP_DRAFT, ...EDUCATION_MCP_PUBLISH] as const;
+export type EducationMcpTool = typeof EDUCATION_MCP_TOOLS[number];
 export type ContentMcpArguments = Record<string, unknown>;
 
 /** Narrow SDK seam, not a JSON-RPC implementation. Only composition root can supply a factory.
@@ -65,7 +70,7 @@ export function readMcpEnvelope(value: unknown, clientId: string, resource: stri
  * side-effecting tool is denied locally even if an SDK attempts auth/reconnect retry.
  * No redirect, metadata fallback, session-resumption GET or alternate origin. */
 export function resourceOnlyMcpFetch(resource: string, access: string, transport: CmsFetch,
-  signal: AbortSignal): CmsFetch {
+  signal: AbortSignal, profile: 'article' | 'education' = 'article'): CmsFetch {
   const sent = new Set<string>();
   return async (raw, init) => {
     if (raw !== resource || (init.method ?? 'GET') !== 'POST' || typeof init.body !== 'string' ||
@@ -77,8 +82,10 @@ export function resourceOnlyMcpFetch(resource: string, access: string, transport
       throw Error('MCP transport policy denied');
     if (method === 'tools/call') {
       const params = mcpObject(rpc['params']), name = params?.['name'];
-      if (!MCP_TOOLS.includes(name as ContentMcpTool)) throw Error('MCP transport policy denied');
-      if (name === 'create_article_draft' || name === 'publish_article') {
+      const allowed: readonly string[] = profile === 'education' ? EDUCATION_MCP_TOOLS : MCP_TOOLS;
+      if (typeof name !== 'string' || !allowed.includes(name)) throw Error('MCP transport policy denied');
+      if (profile === 'education' ? !(EDUCATION_MCP_READ as readonly string[]).includes(name) :
+          name === 'create_article_draft' || name === 'publish_article') {
         if (sent.has(name)) throw Error('MCP write replay blocked');
         sent.add(name);
       }

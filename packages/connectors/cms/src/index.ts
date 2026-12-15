@@ -465,3 +465,5 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
     revoke: (ctx) => select(ctx).revoke(ctx),
   };
 }
+
+export { callTobeEducation, educationApprovalMessage, type EducationOperation, type EducationApproval } from './tobe-education.ts';
