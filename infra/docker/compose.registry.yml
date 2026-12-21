@@ -1,0 +1,27 @@
+# Registry staging overlay only. Requires Compose v2 with !reset support.
+# Validate trusted release inventory separately before setting these references.
+# Does not change network, ports, credentials, volumes, entrypoints or worker policy.
+services:
+  postgres:
+    image: ${STUDIO_POSTGRES_IMAGE:?approved PostgreSQL digest required}
+    platform: linux/amd64
+  bootstrap:
+    build: !reset null
+    image: ${STUDIO_RUNTIME_IMAGE:?approved runtime digest required}
+    platform: linux/amd64
+  migrate:
+    build: !reset null
+    image: ${STUDIO_RUNTIME_IMAGE:?approved runtime digest required}
+    platform: linux/amd64
+  api:
+    build: !reset null
+    image: ${STUDIO_RUNTIME_IMAGE:?approved runtime digest required}
+    platform: linux/amd64
+  worker:
+    build: !reset null
+    image: ${STUDIO_RUNTIME_IMAGE:?approved runtime digest required}
+    platform: linux/amd64
+  dashboard:
+    build: !reset null
+    image: ${STUDIO_DASHBOARD_IMAGE:?approved dashboard digest required}
+    platform: linux/amd64
