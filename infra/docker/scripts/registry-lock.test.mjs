@@ -22,7 +22,8 @@ test('reject mutable tags, alternate registries, role substitution and malformed
 });
 test('registry Compose removes all builds, preserves existing service and isolation contract',()=>{
   const v=sample();
-  const env={...process.env,STUDIO_SECRETS_DIR:'/tmp/studio-registry-test-placeholder',
+  const env={...process.env,STUDIO_DB_ADMIN_PASSWORD:'a'.repeat(64),STUDIO_DB_APP_PASSWORD:'b'.repeat(64),
+    STUDIO_DB_MIGRATOR_PASSWORD:'c'.repeat(64),STUDIO_MASTER_KEY:Buffer.alloc(32).toString('base64'),
     STUDIO_RUNTIME_IMAGE:v.images.runtime,STUDIO_DASHBOARD_IMAGE:v.images.dashboard,STUDIO_POSTGRES_IMAGE:v.images.postgres};
   const command=['compose','--env-file','/dev/null','-p','studio-registry-check','-f','infra/docker/compose.yml'];
   const config=(extra,e=env)=>JSON.parse(execFileSync('docker',[...command,...extra,'config','--format','json'],{encoding:'utf8',env:e}));
@@ -60,7 +61,8 @@ test('format 2 current and previous pinned inventories resolve independently wit
   const bytes=Buffer.from(JSON.stringify(lock));
   const pin=createHash('sha256').update(bytes).digest('hex');
   const v=verifyReleaseLock(bytes,pin,lock.source_commit);
-  const env={...process.env,STUDIO_SECRETS_DIR:'/tmp/studio-registry-test-placeholder',
+  const env={...process.env,STUDIO_DB_ADMIN_PASSWORD:'a'.repeat(64),STUDIO_DB_APP_PASSWORD:'b'.repeat(64),
+    STUDIO_DB_MIGRATOR_PASSWORD:'c'.repeat(64),STUDIO_MASTER_KEY:Buffer.alloc(32).toString('base64'),
     STUDIO_RUNTIME_IMAGE:v.images.runtime,STUDIO_DASHBOARD_IMAGE:v.images.dashboard,STUDIO_POSTGRES_IMAGE:v.images.postgres};
   const config=JSON.parse(execFileSync('docker',['compose','--env-file','/dev/null','-p','studio-registry-check','-f','infra/docker/compose.yml','-f','infra/docker/compose.registry.yml','config','--format','json'],{encoding:'utf8',env}));
   for(const [name,service] of Object.entries(config.services)){

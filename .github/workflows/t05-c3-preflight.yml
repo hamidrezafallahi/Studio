@@ -1,0 +1,42 @@
+name: T05.2C.3 staging preflight
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'infra/docker/scripts/t05-c3-preflight.mjs'
+      - 'infra/docker/scripts/t05-c3-preflight.test.mjs'
+      - 'docs/implementation/T05-STAGING-ACCEPTANCE.md'
+      - '.github/workflows/t05-c3-preflight.yml'
+      - 'apps/dashboard/src/app/(app)/b/**/studio/**'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'infra/docker/scripts/t05-c3-preflight.mjs'
+      - 'infra/docker/scripts/t05-c3-preflight.test.mjs'
+      - 'docs/implementation/T05-STAGING-ACCEPTANCE.md'
+      - '.github/workflows/t05-c3-preflight.yml'
+      - 'apps/dashboard/src/app/(app)/b/**/studio/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - name: Check fail-closed C.3 preflight
+        run: |
+          set -euo pipefail
+          node --check infra/docker/scripts/t05-c3-preflight.mjs
+          node --test infra/docker/scripts/t05-c3-preflight.test.mjs
+          set +e
+          output="$(node infra/docker/scripts/t05-c3-preflight.mjs 2>&1)"
+          status=$?
+          set -e
+          test "$status" -eq 2
+          printf '%s\n' "$output" | grep -F 'T05 C3 PREFLIGHT BLOCKED'
+          printf '%s\n' "$output" | grep -F 'OWNER_AUTHORIZATION_REQUIRED'

@@ -220,6 +220,17 @@ M4.4b (HTTPS staging + token در فرم) مسدود خارجی می‌ماند 
 
 _(جدیدترین ورودی در **بالای** این بخش اضافه شود.)_
 
+### 2026-12-21 — Grok 4.7 / Cursor — Docker `.env`، egress تلگرام، جفت‌سازی زندهٔ مالک
+
+- **هدف برش:** استودیو روی Docker Desktop مالک با secret در `.env` ریشه اجرا شود؛ ذخیرهٔ توکن تلگرام دیگر به‌خاطر شبکهٔ internal شکست نخورد؛ جفت‌سازی زنده و `/brands` روی همان نصب ثبت شود. M4 و T05.2C.3 passed اعلام نمی‌شوند.
+- **فایل‌های اصلی:** `.env.example`، `.gitignore`، `infra/docker/compose.yml`، `infra/docker/compose.t05.yml`، `infra/docker/compose.registry.yml`، `infra/docker/scripts/read-secret.mjs`، `entrypoint.mjs`، `bootstrap-db.mjs`، `telegram-egress.mjs`، `telegram-egress.test.mjs`، `packages/orchestration/src/telegram.ts`، `tests/acceptance/m4-telegram.test.ts`، `tests/support/harness.ts`، `infra/docker/README.md`
+- **فرمان‌های آزمون:** `node --test infra/docker/scripts/telegram-egress.test.mjs` → ۲ از ۲؛ `node scripts/run-tests.ts --only "tests/acceptance/m4-telegram.test.ts"` → ۸ از ۸، صفر skip. Compose config --quiet موفق. API `/readyz` ۲۰۰. داشبورد `/login` ۲۰۰. از داخل API، `GET https://api.telegram.org/bot0/getMe` با `redirect: error` → ۴۰۴ (رسیدن به Bot API؛ توکن واقعی استفاده نشد). `https://example.com/` از API مسدود ماند. اتصال مستقیم بدون proxy همچنان `EAI_AGAIN`.
+- **محیط:** Windows 11، Docker Desktop Linux engine 29.10.2، پروژهٔ `studio-t04`، volumeهای موجود `studio-t04_pgdata` و `studio-t04_assets` بدون `down -v`. Secretها در `.env` gitignored ماندند و در این گزارش نیامدند.
+- **نتیجه:** partial. اجرای Docker با `.env` سالم است. مالک وارد داشبورد شد، برند «لوکا» را دید، توکن را از فرم ذخیره کرد، کد جفت‌سازی را در گفتگوی خصوصی فرستاد و گزارش داد `/brands` فهرست را درست برمی‌گرداند. داشبورد پس از بازیابی poll وضعیت را «جفت‌شده» نشان داد. شواهد `/brands` گزارش مالک است، نه لاگ متن پیام. انتشار، پیام انبوه، سایت staging و C.3 انجام نشد.
+- **شواهد:** لاگ worker `telegram.processed` پس از جفت‌سازی؛ وضعیت DB پس از بازیابی `paired` با `telegram_user_id`؛ داشبورد «وضعیت: جفت‌شده». آزمون mock جایگزین اتصال زنده نیست؛ این برش فقط همان نصب Docker مالک را پوشش می‌دهد.
+- **مانع‌ها:** M4 هنوز به draft → تأیید → انتشار آزمایشی → URL واقعی staging نیاز دارد. T05.2C.3 همچنان به origin/مجوز مالک، اثبات‌های باقی C.2 و JSON ساخت‌یافته وابسته است. OpenRouter/Zernio از این پروکسی تلگرام عبور نمی‌کنند. تغییرات commit نشده‌اند.
+- **برش پیشنهادی بعدی:** طبق نقشهٔ M4/T05: پیش از انتشار آزمایشی سایت، origin staging و مجوز مالک برای T05.2C.2 باقی‌مانده سپس T05.2C.3 خواندنی. بدون URL staging، M4 passed نمی‌شود.
+
 ### 2026-12-09 — Cursor Grok 4.6 — اصلاح M5.3: UNSUPPORTED_CAPABILITY روی آپلود زنده
 
 - **هدف برش:** فرمان تأییدشدهٔ مالک `node scripts/probe-zernio-media.ts --confirm-upload --asset-id=01a25a58-e3c6-7cc7-b25a-e871b087d368` دیگر به‌خاطر قابلیت کهنه رد نشود؛ بدون انتشار و بدون ساخت اتصال تازه.
@@ -816,3 +827,12 @@ Run 48873476926 completed: base and contract passed; both direct OCI builds, smo
 
 ### T04.3 Final Risk Acceptance / B (2026-12-12)
 Retained CI 48873476926 candidates unchanged. Added owner-operated private-registry publisher in scripts/registry (outside build context/registry and backup workflow path filters); offline-only contract CI. Requires separate owner-authenticated short-lived authorization pin, independently approved per-CVE risk files, exact archive/manifest verification, fresh strict-scope vulnerability and mandatory secret scans, official PostgreSQL 18 amd64 identity, private repository/license/exclusive writer confirmation, preserve-digests copy and remote tag+digest verification. No automatic publish, no credentials used, no new build requested, no approval activated. No real registry integration test; owner runner prerequisites and actual archives still need verification. See risk proposal and scripts/registry/README.md. T04.2H open; no T05 changes.
+
+
+## T05.2C.3 — fail-closed staging acceptance preparation (2026-12-21)
+Owner asked to start T05.2C.3 on master-only `6e9e5c7`. C.3 acceptance itself cannot run here: Windows agent, no Docker, no owner staging origin/credentials/authorization, remaining C.2 proofs open (worker-only key mount, Vault-backed worker route, host egress). Implemented fail-closed preparation only: `infra/docker/scripts/t05-c3-preflight.mjs` prints codes and never secrets; runbook `docs/implementation/T05-STAGING-ACCEPTANCE.md`; dashboard article editor warns that MCP publish needs `{slug, translations.fa/en}` JSON because copywriter output is Persian markdown; T05 CI no longer gated on closed PR #4. C.1 `compose.t05.yml` unchanged and still rejects real-connector `.invalid` hosts. No publish, no production, no Luca mutation.
+
+- Agent/tool: Grok 4.7 / Cursor.
+- Tests: `node --test infra/docker/scripts/t05-c3-preflight.test.mjs` → 6/6 passed, zero skip; empty CLI `node infra/docker/scripts/t05-c3-preflight.mjs` → exit 2, `T05 C3 PREFLIGHT BLOCKED`; `pnpm typecheck` passed. Environment: Windows 11, Node 26.4.0, no Docker. Local dashboard login page loaded at `http://localhost:4300/login`; article editor banner not exercised because owner credentials were not used. Starting local `pnpm dev` applied pending migration `0008_article_receipt_write_once` on the owner's local cluster.
+- Result: partial / blocked_external. C.3 not passed.
+- Next: owner Linux Docker C.2 remaining proofs, then owner-authorized C.3 read discovery, then separately authorized staging publish with structured JSON, receipt and no duplicate.

@@ -1,27 +1,16 @@
 # T04.1 — Fresh Docker staging (not production)
-Linux Docker Engine + Compose v2 recommended; Docker Desktop Linux containers may be tested. No existing data import, public network ingress, provider keys, paid calls or real posts. API and worker have internal-only networks. Dashboard is loopback-only. Do not use a production database. Full provider egress is intentionally disabled until the security/integration gate.
+Linux Docker Engine + Compose v2 recommended; Docker Desktop Linux containers may be tested. No existing data import, public network ingress, provider keys, paid calls or real posts. Dashboard is loopback-only. Do not use a production database. API and worker stay off the public network; Telegram Bot API is reached only through `telegram-egress`, which allows CONNECT to `api.telegram.org:443`.
 
-From repository root, create a NEW secret directory outside the checkout; parent must exist. On Linux:
+From repository root, copy `.env.example` to `.env` and replace every `CHANGE_ME` value. Database passwords must be 64 hex characters; `STUDIO_MASTER_KEY` must be 32-byte base64. Keep the same values for an existing `studio-t04` volume. `.env` is gitignored. On Linux or PowerShell:
 ```sh
-export STUDIO_SECRETS_DIR="$HOME/studio-t04-secrets"
-node infra/docker/scripts/init-secrets.mjs "$STUDIO_SECRETS_DIR"
-docker compose -f infra/docker/compose.yml config --quiet
-docker compose -f infra/docker/compose.yml build
-docker compose -f infra/docker/compose.yml up -d
-docker compose -f infra/docker/compose.yml ps -a
+docker compose --env-file .env -f infra/docker/compose.yml config --quiet
+docker compose --env-file .env -f infra/docker/compose.yml build
+docker compose --env-file .env -f infra/docker/compose.yml up -d
+docker compose --env-file .env -f infra/docker/compose.yml ps -a
 ```
-PowerShell (Node installed, Docker Desktop Linux containers):
-```powershell
-$env:STUDIO_SECRETS_DIR = Join-Path $HOME 'studio-t04-secrets'
-node infra/docker/scripts/init-secrets.mjs $env:STUDIO_SECRETS_DIR
-docker compose -f infra/docker/compose.yml config --quiet
-docker compose -f infra/docker/compose.yml build
-docker compose -f infra/docker/compose.yml up -d
-docker compose -f infra/docker/compose.yml ps -a
-```
-Run secret creation only once. POSIX private directory mode 0700 with read-only files 0444 permits different container UIDs via individual secret mounts; verify host permissions/Windows ACL and do not share the directory. Compose file secrets are bind mounts, not encrypted storage. Keep master_key safe; no real secret in chat/logs/git. If using a remote Docker context, do not assume the host secret path is available.
+Do not commit `.env` or paste its values into chat or logs. Compose injects these variables into the containers; this is local staging custody, not a secret manager.
 
-Open http://localhost:4300 (use that exact hostname for Origin). Create disposable owner and brand only. For a port conflict set STUDIO_DASHBOARD_PORT=4301 before startup. Check migration rerun with `docker compose -f infra/docker/compose.yml run --rm migrate` (expect zero applied on second run); confirm API/worker logs without secrets. Inspect readiness using `docker compose -f infra/docker/compose.yml exec api node -e "fetch('http://127.0.0.1:4310/readyz').then(async r=>{console.log(r.status);if(!r.ok)process.exitCode=1})"`. Stop with `docker compose -f infra/docker/compose.yml down` (no -v). Never use down -v for an existing installation. For persistence acceptance create disposable data before down/up and verify afterward.
+Open http://localhost:4300 (use that exact hostname for Origin). Create disposable owner and brand only. Save the Telegram bot token only in the dashboard after `telegram-egress` is healthy. For a port conflict set STUDIO_DASHBOARD_PORT=4301 before startup. Check migration rerun with `docker compose -f infra/docker/compose.yml run --rm migrate` (expect zero applied on second run); confirm API/worker logs without secrets. Inspect readiness using `docker compose -f infra/docker/compose.yml exec api node -e "fetch('http://127.0.0.1:4310/readyz').then(async r=>{console.log(r.status);if(!r.ok)process.exitCode=1})"`. Stop with `docker compose -f infra/docker/compose.yml down` (no -v). Never use down -v for an existing installation. For persistence acceptance create disposable data before down/up and verify afterward.
 
 Both targets share the source and Node/pnpm versions; Next standalone has monorepo tracing root. Runtime keeps pnpm workspace layout and production deps (including root embedded-postgres package for now; never starts it). Further dependency pruning, digest pinning, Chromium sandbox/FFmpeg real rendering, worker heartbeat, schema-specific readiness, logs, reverse proxy, backups, CI/publish and upgrade procedures remain open. No privileged container or --no-sandbox added. Do not deploy to production or publish images until validation/license review. References: https://hub.docker.com/_/node ; https://hub.docker.com/_/postgres ; https://docs.docker.com/compose/how-tos/use-secrets/ ; https://docs.docker.com/compose/how-tos/startup-order/ ; https://nextjs.org/docs/app/api-reference/config/next-config-js/output .
 
@@ -77,6 +66,9 @@ Combined branch extends the reviewed backup/restore contract to exact schema 000
 
 ## T05.2C.1 — dedicated synthetic integration stack
 See [T05 Docker staging](../../docs/implementation/T05-DOCKER-STAGING.md). Separate Compose with pinned Luca source, no host ports, no production data, no Studio worker, publication disabled. Read-only MCP smoke only; existing T04 operational capture guard unchanged. Docker CI pending.
+
+## T05.2C.3 — owner staging acceptance preflight
+See [T05 staging acceptance](../../docs/implementation/T05-STAGING-ACCEPTANCE.md). C.1 synthetic Compose is not the C.3 stack. Run `node infra/docker/scripts/t05-c3-preflight.mjs` only on an owner Linux staging host after C.2 proofs and explicit authorization. The command fails closed and never publishes.
 
 ## T04.3A — registry candidate foundation (2026-12-11)
 PR #5 merged after owner approval at a67e776; CI 48828730340 45/45, no fail/skip. T04.2H remains pending, no production readiness. Independent T04.3 branch from that master. Added no-push build/scan/SBOM CI for both existing Docker targets, strict release inventory validation, pull-only Compose overlay (config only, normal worker behavior unchanged), and focused tests. Linux amd64 initial candidate assumption; actual destination architecture, registry namespace/visibility, scoped credentials, license review, verified immutable release workflow, pull/rollback and independent review remain gates. No actual publication, secrets, service startup or deployment. CI pending. See T04.3-REGISTRY.md. Next B only after candidate results and owner registry decisions.

@@ -35,6 +35,7 @@ export class TelegramMock {
   updates: TelegramUpdate[] = [];
   sent: { chatId: number; text: string }[] = [];
   failAuth = false;
+  failGetUpdates = false;
 
   readonly fetch: TelegramFetch = async (input, init) => {
     if (this.failAuth) return new Response('{"ok":false}', { status: 401 });
@@ -42,6 +43,7 @@ export class TelegramMock {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     if (method === 'getMe') return Response.json({ ok: true, result: this.me });
     if (method === 'getUpdates') {
+      if (this.failGetUpdates) return new Response('{"ok":false}', { status: 502 });
       const offset = Number(body['offset'] ?? 0);
       const batch = this.updates.filter((item) => item.update_id >= offset);
       return Response.json({ ok: true, result: batch });

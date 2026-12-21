@@ -9,7 +9,7 @@ assert.ok(['write', 'verify', 'cleanup'].includes(mode), 'expected write, verify
 assert.equal(process.env.STUDIO_PROFILE, 'server');
 assert.equal(process.env.STUDIO_HOME, '/var/lib/studio');
 const path = join(process.env.STUDIO_HOME, 'assets', '.t04-persistence-smoke.json');
-const keyText = (await readFile('/run/secrets/master_key', 'utf8')).trim();
+const keyText = (process.env.STUDIO_MASTER_KEY ?? (await readFile('/run/secrets/master_key', 'utf8'))).trim();
 assert.match(keyText, /^[A-Za-z0-9+/]{43}=$/);
 const key = Buffer.from(keyText, 'base64');
 assert.equal(key.length, 32);

@@ -116,7 +116,7 @@ export function createTelegramService(
     return {
       status: row.status,
       has_token: row.token_ciphertext !== null,
-      paired: row.status === 'paired' && row.telegram_user_id !== null,
+      paired: row.telegram_user_id !== null && row.status !== 'needs_token' && row.status !== 'needs_pair',
       telegram_user_id: row.telegram_user_id == null ? null : String(row.telegram_user_id),
       selected_brand_id: selected,
       selected_brand_name: await selectedName(row.workspace_id, selected),
@@ -461,9 +461,14 @@ export function createTelegramService(
       processed += 1;
       await handleUpdate(workspaceId, token, update);
     }
-    if (maxId > Number(row.poll_offset)) {
-      await deps.db.identity((tx) => telegramRepo.setBotState(tx, workspaceId, { poll_offset: maxId, last_error_code: null }));
-    }
+    const recovered = row.telegram_user_id != null;
+    await deps.db.identity((tx) =>
+      telegramRepo.setBotState(tx, workspaceId, {
+        ...(maxId > Number(row.poll_offset) ? { poll_offset: maxId } : {}),
+        last_error_code: null,
+        ...(recovered ? { status: 'paired' as const } : {}),
+      }),
+    );
     return { processed, skipped };
   }
 

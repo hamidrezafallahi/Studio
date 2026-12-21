@@ -53,3 +53,7 @@ Official TypeScript SDK and generated lock are on PR #4, explicit MCP connection
 
 ### T05.ARCH.2B.2 — CI gate passed (2026-12-11)
 Implementation f37c530bc0c81d21e2b116cdd0ed089481916153; [CI run 48815726345](https://github.com/hamidrezafallahi/Studio/actions/runs/48815726345), job 150090774048: frozen install, typecheck, contracts check, 30 connector tests and 2 actual Studio PostgreSQL worker acceptance tests passed; 32/32, zero failed/cancelled/skipped. Official TS SDK on guarded mock HTTP, not actual Luca wire; the REST test is an independent legacy regression, not fallback. Dashboard selection typechecked; browser interaction and independent security review not yet performed. ARCH.2B.2 scoped implementation/CI gate passed; ARCH.2C ready to start but not passed. See [cross-runtime acceptance plan](T05-MCP-CROSS-RUNTIME.md). No merge, production, Docker, external publish or T04.2 changes.
+
+
+### T05.2C.3 — fail-closed preparation started (2026-12-21)
+Master-only development. C.3 owner staging acceptance is started as preparation only: fail-closed preflight, runbook, dashboard hint for structured article JSON, and T05 CI retargeted from closed PR #4 to `master`. C.3 is not passed. No staging origin, credentials, Linux Docker acceptance, remaining C.2 worker-key/egress proofs, or owner publish authorization are present in this environment. See [T05-STAGING-ACCEPTANCE.md](T05-STAGING-ACCEPTANCE.md). No production publish.

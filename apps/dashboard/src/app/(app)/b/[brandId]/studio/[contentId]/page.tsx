@@ -33,6 +33,36 @@ type Panel = 'edit' | 'files' | 'preview' | 'compare' | 'sources';
 const EDITABLE = new Set(['ready_for_review', 'needs_revision', 'approved', 'scheduled', 'blocked']);
 const GENERATOR_FA = { template: 'تولید قالبی محلی', model: 'مدل زبانی', human: 'ویرایش انسانی' } as const;
 const CLAIM_FA = { supported: 'دارای مدرک', needs_verification: 'نیاز به بررسی', forbidden: 'ممنوع' } as const;
+const ARTICLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ARTICLE_LOCALE_FIELDS = ['title', 'intro', 'body', 'conclusion', 'excerpt', 'meta_description', 'meta_keywords'] as const;
+
+/** MCP article publish accepts only this JSON shape; template markdown is not enough. */
+function articleMcpJsonReady(text: string): boolean {
+  try {
+    const row = JSON.parse(text) as unknown;
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+    const record = row as Record<string, unknown>;
+    if (Object.keys(record).length !== 2 || typeof record.slug !== 'string' || record.slug.length > 200 || !ARTICLE_SLUG.test(record.slug))
+      return false;
+    const translations = record.translations;
+    if (!translations || typeof translations !== 'object' || Array.isArray(translations)) return false;
+    const locales = translations as Record<string, unknown>;
+    if (Object.keys(locales).some((key) => key !== 'fa' && key !== 'en') || !Object.hasOwn(locales, 'fa') || !Object.hasOwn(locales, 'en'))
+      return false;
+    const localeReady = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+      const locale = value as Record<string, unknown>;
+      if (Object.keys(locale).length !== ARTICLE_LOCALE_FIELDS.length) return false;
+      for (const field of ARTICLE_LOCALE_FIELDS) {
+        if (typeof locale[field] !== 'string') return false;
+      }
+      return Boolean(String(locale.title).trim() && String(locale.body).trim());
+    };
+    return localeReady(locales.fa) && (locales.en == null || localeReady(locales.en));
+  } catch {
+    return false;
+  }
+}
 
 /** مقایسهٔ سادهٔ سطربه‌سطر دو نسخه (LCS)؛ برای متن‌های کوتاه محتوا کافی است. */
 function diffLines(before: string, after: string): { kind: 'same' | 'add' | 'del'; text: string }[] {
@@ -105,6 +135,8 @@ function Editor({ detail, onSaved }: { detail: ContentItemDetail; onSaved: (next
   const editable = EDITABLE.has(detail.item.state);
   const dirty = text.trim() !== current.text.trim();
   const markers = (text.match(/〔[^〕]*〕/g) ?? []).length;
+  const articleMcp = detail.item.channel === 'website' && detail.item.format === 'article';
+  const articleJsonReady = articleMcpJsonReady(text);
 
   useEffect(() => {
     setText(current.text);
@@ -121,6 +153,13 @@ function Editor({ detail, onSaved }: { detail: ContentItemDetail; onSaved: (next
 
   return (
     <div className="stack">
+      {articleMcp ? (
+        <Banner tone={articleJsonReady ? 'info' : 'warn'}>
+          {articleJsonReady
+            ? 'متن فعلی JSON ساخت‌یافتهٔ مقاله است. انتشار MCP فقط پس از تأیید انسانی و از مسیر worker انجام می‌شود.'
+            : 'انتشار مقاله روی MCP به JSON ساخت‌یافته با slug و translations.fa/en نیاز دارد. پیش‌نویس قالبی «عنوان: …» برای این مسیر کافی نیست.'}
+        </Banner>
+      ) : null}
       <Field
         label={`متن — نسخهٔ ${faNumber(current.revision)}`}
         hint={

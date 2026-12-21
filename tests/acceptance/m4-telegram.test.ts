@@ -92,6 +92,24 @@ describe('M4.2 — جفت‌سازی تلگرام (mock)', () => {
     assert.equal(status.telegram_user_id, String(OWNER_TG));
   });
 
+  it('پس از خطای موقت poll، جفت‌سازی حفظ می‌شود و وضعیت paired برمی‌گردد', async () => {
+    const before = await owner.ok('telegramStatus', { params: ws() });
+    assert.equal(before.paired, true);
+    harness.telegram.failGetUpdates = true;
+    await owner.ok('pollTelegram', { params: ws() });
+    const failed = await owner.ok('telegramStatus', { params: ws() });
+    assert.equal(failed.paired, true);
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.last_error_code, 'PROVIDER_UNAVAILABLE');
+    harness.telegram.failGetUpdates = false;
+    harness.telegram.updates = [];
+    await owner.ok('pollTelegram', { params: ws() });
+    const recovered = await owner.ok('telegramStatus', { params: ws() });
+    assert.equal(recovered.paired, true);
+    assert.equal(recovered.status, 'paired');
+    assert.equal(recovered.last_error_code, null);
+  });
+
   it('کد منقضی رد می‌شود', async () => {
     const pair = await owner.ok('createTelegramPairCode', { params: ws() });
     harness.clock.now = new Date(harness.clock.now.getTime() + 11 * 60_000);

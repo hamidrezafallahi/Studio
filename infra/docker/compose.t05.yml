@@ -48,15 +48,40 @@ services:
   postgres:
     extends: {file: compose.yml, service: postgres}
     restart: "no"
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets: [db_admin]
   bootstrap:
     extends: {file: compose.yml, service: bootstrap}
     <<: *studio-runtime
+    environment:
+      STUDIO_DB_ADMIN_PASSWORD: !reset null
+      STUDIO_DB_APP_PASSWORD: !reset null
+      STUDIO_DB_MIGRATOR_PASSWORD: !reset null
+    secrets: [db_admin, db_app, db_migrator]
   migrate:
     extends: {file: compose.yml, service: migrate}
     <<: *studio-runtime
+    environment:
+      STUDIO_DB_MIGRATOR_PASSWORD: !reset null
+    secrets: [db_migrator]
   api:
     extends: {file: compose.yml, service: api}
     <<: *studio-runtime
+    environment:
+      STUDIO_DB_APP_PASSWORD: !reset null
+      STUDIO_MASTER_KEY: !reset null
+      NODE_USE_ENV_PROXY: !reset null
+      HTTP_PROXY: !reset null
+      HTTPS_PROXY: !reset null
+      NO_PROXY: !reset null
+    networks: [app, db]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    secrets: [db_app, master_key]
   # Build stage of the existing pinned Luca Dockerfile; never run it.
   luca-build:
     profiles: [build-only]

@@ -1,5 +1,17 @@
 name: T05 MCP cross-runtime acceptance
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'tests/cross-runtime/**'
+      - 'packages/connectors/cms/**'
+      - 'packages/orchestration/src/**'
+      - 'packages/contracts/src/**'
+      - 'packages/data/migrations/**'
+      - 'packages/data/src/repos/identity.ts'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/t05-mcp-cross-runtime.yml'
   pull_request:
     branches: [master]
     paths:
@@ -12,11 +24,11 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/t05-mcp-cross-runtime.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   wire:
-    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -45,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           path: studio
           persist-credentials: false
       - name: Fetch exact public Luca commit without submodules
@@ -58,7 +70,7 @@ jobs:
           git -C luca -c submodule.recurse=false -c core.hooksPath=/dev/null checkout --detach FETCH_HEAD
       - name: Verify pinned revisions
         run: |
-          test "$(git -C studio rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git -C studio rev-parse HEAD)" = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
           test "$(git -C luca rev-parse HEAD)" = "0dc5e84db4134216e356b795d4a941e95d485611"
           git -C studio rev-parse HEAD
           git -C luca rev-parse HEAD

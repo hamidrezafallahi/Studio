@@ -1,23 +1,38 @@
 name: T05 isolated Docker staging
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'infra/docker/compose.t05.yml'
+      - 'infra/docker/t05-migrate.Dockerfile'
+      - 'infra/docker/scripts/t05-stage.sh'
+      - 'infra/docker/scripts/t05-mcp-probe.mjs'
+      - 'infra/docker/scripts/t05-verify-compose.mjs'
+      - 'infra/docker/scripts/t05-luca-db-init.sh'
+      - 'infra/docker/scripts/t05-luca-entry.sh'
+      - '.github/workflows/t05-docker-staging.yml'
   pull_request:
     branches: [master]
     paths:
       - 'infra/docker/compose.t05.yml'
       - 'infra/docker/t05-migrate.Dockerfile'
-      - 'infra/docker/scripts/t05-*'
+      - 'infra/docker/scripts/t05-stage.sh'
+      - 'infra/docker/scripts/t05-mcp-probe.mjs'
+      - 'infra/docker/scripts/t05-verify-compose.mjs'
+      - 'infra/docker/scripts/t05-luca-db-init.sh'
+      - 'infra/docker/scripts/t05-luca-entry.sh'
       - '.github/workflows/t05-docker-staging.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   staging:
-    if: github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/t05-signed-content-publish'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           path: studio
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
