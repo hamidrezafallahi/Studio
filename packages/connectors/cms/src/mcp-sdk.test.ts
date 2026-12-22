@@ -60,6 +60,15 @@ function fixture(opts: { status?: number; lose?: boolean; badSchema?: boolean; b
 const publishArgs = { request: { idempotency_key: 'publish-fixture', article_id: 1, input: {} } };
 
 describe('T05 official TS SDK over guarded mock HTTP (not C# or live proof)', () => {
+  it('describes an extra tool without calling or authorizing it', async () => {
+    const f = fixture({ extraTool: true }), session = await f.open();
+    try {
+      const tools = await session.describeTools!();
+      assert.equal(tools.at(-1)?.name, 'arbitrary_tool');
+      assert.deepEqual(f.calls, ['initialize', 'notifications/initialized', 'tools/list']);
+      await assert.rejects(session.callTool('arbitrary_tool' as 'content_health', {}));
+    } finally { await session.close(); }
+  });
   it('initializes, lists only typed tools, and makes a structured tool call; no remote GET', async () => {
     const f = fixture(), session = await f.open();
     try {

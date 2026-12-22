@@ -72,9 +72,9 @@ test('CI and current runbook retain the narrow recovery gate contract',async()=>
     assert.ok(runbook.includes(entry),'missing operational contract: '+entry);
 });
 
-test('0008 structural receipt guard rejects unsupported schemas and missing or invalid markers',async()=>{
-  await assert.rejects(assertReviewedMigrationHistory([{version:'0007'}]),/reviewed schema 0008/);
-  await assert.rejects(assertReviewedMigrationHistory([{version:'0009'}]),/reviewed schema 0008/);
+test('0009 structural receipt guard rejects unsupported schemas and missing or invalid markers',async()=>{
+  await assert.rejects(assertReviewedMigrationHistory([{version:'0007'}]),/reviewed schema 0009/);
+  await assert.rejects(assertReviewedMigrationHistory([{version:'0010'}]),/reviewed schema 0009/);
   await assert.rejects(assertArticleCommitmentContract(async()=> '0','synthetic'),/trigger missing or disabled/);
   await assert.rejects(assertArticleCommitmentContract(async(_pg,sql)=>sql.includes('pg_trigger')?'1':'1','synthetic'),/Invalid stored article receipt commitment/);
   await assertArticleCommitmentContract(async(_pg,sql)=>sql.includes('pg_trigger')?'1':'0','synthetic');

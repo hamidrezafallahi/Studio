@@ -25,9 +25,9 @@ async function referenceSql(docker,pg,sql,signal){
   const tasks=[proc.done,pipeline(Readable.from([Buffer.from(sql)]),child.stdin,{signal})];
   try{await Promise.all(tasks);}catch(e){proc.cancel();await Promise.allSettled(tasks);throw e;}
 }
-// A checkout supports only its explicitly reviewed schema. Old 0007 bundles
-// must use the matching reviewed T04.2 checkout; never migrate during recovery.
-export const REVIEWED_BACKUP_SCHEMA='0008';
+// A checkout supports only its explicitly reviewed schema. Older bundles
+// must use their matching reviewed checkout; never migrate during recovery.
+export const REVIEWED_BACKUP_SCHEMA='0009';
 export async function assertReviewedMigrationHistory(migrations){
   if(!Array.isArray(migrations)||migrations.at(-1)?.version!==REVIEWED_BACKUP_SCHEMA)
     throw new Error('Backup/recovery requires reviewed schema '+REVIEWED_BACKUP_SCHEMA);

@@ -41,6 +41,7 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
   const [connectionId, setConnectionId] = useState('');
   const [key, setKey] = useState(newIdempotencyKey);
   const [created, setCreated] = useState<IntentView | null>(null);
+  const [draftCreated, setDraftCreated] = useState<IntentView | null>(null);
 
   const usable = (connections.data?.items ?? []).filter((item) => item.status !== 'revoked');
   const selected = connectionId || usable[0]?.id || '';
@@ -52,6 +53,15 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
       body: { connection_id: selected, idempotency_key: key },
     });
     setCreated(intent);
+    setKey(newIdempotencyKey());
+    intents.reload();
+  });
+  const requestDraft = useMutation(async () => {
+    const intent = await api('createDraftIntent', {
+      params: { ...params, content_id: detail.item.id },
+      body: { connection_id: selected, idempotency_key: key },
+    });
+    setDraftCreated(intent);
     setKey(newIdempotencyKey());
     intents.reload();
   });
@@ -81,12 +91,13 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
           )}
         </Field>
       ) : null}
-      <ErrorNote error={request.error} />
+      <ErrorNote error={request.error ?? requestDraft.error} />
       {created ? (
         <Banner tone={created.state === 'manual_required' ? 'warn' : 'ok'}>
           قصد انتشار ثبت شد: <IntentStateBadge state={created.state} /> — {created.policy_reason_fa}
         </Banner>
       ) : null}
+      {draftCreated ? <Banner tone="info">قصد ساخت پیش‌نویس در سایت ثبت شد: <IntentStateBadge state={draftCreated.state} /> — تأیید لازم است.</Banner> : null}
       <div className="row">
         <Button
           variant="primary"
@@ -104,6 +115,10 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
         >
           درخواست انتشار
         </Button>
+        {usable.find(item => item.id === selected)?.protocol === 'mcp-generic-v1' && detail.item.channel === 'website' ?
+          <Button pending={requestDraft.pending} disabledReason={!publishable || live.length > 0
+            ? 'مقاله باید آمادهٔ بازبینی و بدون قصد فعال باشد.' : undefined}
+            onClick={() => void requestDraft.run()}>درخواست ساخت پیش‌نویس در سایت</Button> : null}
       </div>
       <p className="small muted">
         پس از ثبت، تأیید شما به hash همین نسخه بسته می‌شود؛ هر ویرایش بعدی تأیید را باطل می‌کند.

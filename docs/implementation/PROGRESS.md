@@ -350,3 +350,75 @@ Retained CI 48873476926 candidates unchanged. Added owner-operated private-regis
 
 ## Docker `.env` + Telegram owner pairing (2026-12-21)
 - **partial** — T04 Compose now reads DB/master secrets from gitignored root `.env`. API/worker reach Telegram only through allowlist CONNECT proxy `telegram-egress` to `api.telegram.org:443`. Owner logged into the existing Docker install, saved the bot token from the dashboard, paired in private chat, and reported `/brands` returned the brand list. After a transient poll `PROVIDER_UNAVAILABLE`, recovery restores `paired`. M4 is not passed: no staging article draft/approve/publish/URL. T05.2C.3 remains blocked. No production publish, no secrets in git.
+
+## Luca MCP Docker Desktop pilot (2026-12-22)
+- **in_progress** — [local runbook](LUCA-DOCKER-DESKTOP.md). Opt-in Compose overlay gives API/worker the Luca origin allowlist and direct HTTPS egress; `config --quiet` passed, both services restarted healthy, both fetched MCP resource metadata with HTTP 200. No Studio connection, OAuth token, tool invocation, draft, signing key or publish yet. Owner confirmed the existing writer secret file exists on Luca VPS and authorized a test article on that site. Next: owner enters `studio_mcp` secret into the dashboard connection form; operator binds the resulting UUIDs in `.env`, retests, then prepares signed publication.
+
+### Luca connection read acceptance (2026-12-22)
+- Owner entered the existing writer secret in the dashboard Vault flow. Initial test `VALIDATION_FAILED` was resolved by binding the saved connection UUID, workspace, brand, origin, resource and client ID in local `.env` and recreating API/worker. Authenticated dashboard retest succeeded: card **آزموده روی حساب**, `site_inspect` `READ_PROBE_SUCCEEDED`. `draft_write` remains `DRAFT_INTENT_NOT_WIRED`; `article_publish` remains `DELEGATED_APPROVAL_NOT_READY`. No draft or publish. Next: prepare worker-only approval key custody and Luca signed publication readiness, then an approved structured test article and receipt check.
+
+### Luca worker key custody preparation (2026-12-22)
+- Opt-in Compose worker now has a dedicated read-only approval volume; API has no key mount. One-shot PowerShell importer added and tested with dummy data in a disposable volume (UID 1000, mode 0400). Real key not transferred or imported; authority map remains unset and Luca publish/delegated flags remain off. `DRAFT_INTENT_NOT_WIRED` denotes the separate draft action is not connected to an intent; the approved `article_publish` worker path is designed to create a draft before signing and publishing. Next: owner securely transfers the existing approval.pem to a private local path; agent imports and verifies the real key, configures matching authority metadata, and coordinates Luca flags before a reviewed test article.
+
+### Compatibility clarification (2026-12-22)
+- Current CMS MCP path is a fixed `content-article-mcp-v1` contract with Luca/Tobe route variants, not a universal publisher for arbitrary MCP servers. Generic site onboarding requires an explicit future contract-mapping architecture; credentials and approval keys remain per-site trust configuration. Local check found no Windows sshd listener on port 22, so Linux-to-Windows push cannot be assumed; prefer Windows scp pull using the owner's actual server SSH connection. No key moved.
+# 2026-12-22 — آغاز اتصال عمومی MCP
+
+کشف محدود و خواندنی schema ابزارهای دلخواه MCP به صورت تابع مستقل و آزمون‌شده اضافه شد. اتصال به API/UI، نگاشت معنایی مقاله، Vault credential flow و انتشار عمومی هنوز پیاده نشده‌اند؛ اتصال فعلی لوکا همچنان قرارداد اختصاصی دارد. تصمیم معماری در `docs/architecture/GENERIC-MCP-SITES.md` ثبت شد.
+# 2026-12-22 — پیشنهاد نگاشت مقاله از schema MCP
+
+تابع `suggestArticleTools` به کشف محدود MCP افزوده شد. نام ابزار و فیلدهای ورودی را فقط به‌عنوان پیشنهادِ نیازمند بازبینی برمی‌گرداند؛ هیچ ابزار یا مجوزی فعال نمی‌شود. API و فرم ثبت سایت همچنان باز هستند.
+
+# 2026-12-22 — ثبت و کشف خواندنی سایت MCP تازه
+
+پروتکل `mcp-generic-v1` به فرم، Vault، API و کانکتور CMS اضافه شد. مدیر URL کامل resource و اعتبارنامهٔ OAuth سرویس را در خود استودیو وارد می‌کند؛ metadata و فهرست ابزارها بدون سورس سایت خوانده می‌شوند. endpoint جدید ابزارها و schema را نشان می‌دهد؛ نوشتن مقاله همچنان `ARTICLE_MAPPING_REQUIRED` است. typecheck، قرارداد و آزمون‌های واحد موفق شدند. Docker Desktop هنوز این تغییر را اجرا نمی‌کند: build تصاویر به دلیل پاسخ 403 از Docker Hub برای `docker/dockerfile:1` متوقف شد.
+
+# 2026-12-22 — ثبت بازبینی نگاشت ابزارهای مقاله
+
+مدیر می‌تواند ابزار پیشنهادی ساخت پیش‌نویس و انتشار را انتخاب و همراه hash ساختار کشف‌شده ثبت کند. سرور قبل از ذخیره، ساختار را دوباره می‌خواند و نام ابزارها را می‌سنجد؛ نگاشت به همراه بازبین و زمان در config اتصال ذخیره می‌شود. این داده هنوز به مولد و worker وصل نیست و هیچ انتشار عمومی را فعال نمی‌کند. آزمون‌های کانکتور 10/10، typecheck و contracts:check موفق شدند. تصویر Docker به دلیل 403 رجیستری بازسازی نشد.
+
+# 2026-12-22 — اجرای محلی و آزمون خواندن MCP
+
+به‌علت خطای Docker Hub، نسخهٔ تازهٔ API و Dashboard از تصویرهای پایهٔ موجود به‌صورت محلی ساخته و با overlay `compose.local-rebuild.yml` اجرا شد. API healthy، Dashboard پاسخ HTTP 200 داد. در مرورگر وارد استودیو شدم؛ دکمهٔ «خواندن ساختار ابزارهای MCP» روی اتصال موجود لوکا چهار ابزار `content_health`, `create_article_draft`, `publish_article`, `get_operation_status` را نشان داد. این فقط آزمون خواندن اتصال موجود است؛ پروتکل عمومی روی یک اتصال تازه و مسیر ثبت نگاشت هنوز آزمون زنده نشده‌اند. `worker` با تصویر قبلی در حال اجراست و مسیر نوشتن عمومی MCP فعال نیست.
+
+# 2026-12-22 — استخراج فیلد و تولید JSON پیش‌نویس مقاله
+
+ساختار فیلدهای ورودی MCP با ارجاع داخلی، نوع، اجباری بودن و محدودیت طول استخراج و در UI نشان داده می‌شود. مدیر نقش هر فیلد را بازبینی و ثبت می‌کند. workflow تولید پیش‌نویس برای تنها اتصال عمومی نگاشت‌شدهٔ فعال، متن مقاله را به JSON همان مسیرها تبدیل می‌کند و خطای فیلد اجباری/طول را `needs_revision` می‌کند. فیلدهای انگلیسی به‌صورت پیش‌فرض از متن فارسی پر نمی‌شوند. اجرای `create_article_draft` و `publish_article` عمومی هنوز غیرفعال است؛ این تبدیل گواه پذیرش سایت نیست. Docker Desktop با تصویر محلی دوباره ساخته شد: API/Dashboard healthy، worker running. آزمون‌های واحد پیش از آزمون تازهٔ ترجمه 236 pass، 1 skip، 0 fail؛ آزمون تازه و typecheck/قرارداد pass. آزمون زندهٔ سایت تازه یا انتشار انجام نشده است.
+
+# 2026-12-22 — قفل اجرای انتشار عمومی MCP
+
+نگاشت تأییدشده و hash ساختار در نسخهٔ پیش‌نویس JSON ثبت می‌شود. قصد انتشار تنها در صورت تطابق نسخه و نگاشت، binding را همراه خود نگه می‌دارد. worker برای هر اتصال `mcp-generic-v1` پیش از فراخوانی ابزار نوشتنی به بررسی دستی می‌رود. بازیابی وضعیت نیز برای این اتصال موفقیت یا `NOT_FOUND` را دلیل انتشار یا ارسال دوباره نمی‌گیرد. `pnpm typecheck`، `pnpm contracts:check` و آزمون‌های واحد (237 موفق، 1 skip، 0 شکست) گذشتند. تصویرهای محلی بازسازی و API سالم شد. انتشار عمومی منتظر قرارداد رسید، شناسهٔ پایدار عملیات و بازیابی وضعیت ابزارهای هر سایت است. هیچ مقاله‌ای ارسال نشد.
+
+# 2026-12-22 — بازبینی مسیر رسید ابزارهای MCP
+
+فهرست فیلدهای خروجی اعلام‌شدهٔ ابزارها در صفحهٔ اتصال دیده می‌شود. مدیر می‌تواند مسیر شناسهٔ پیش‌نویس و شناسه/نشانی مقالهٔ منتشرشده را انتخاب کند؛ API هر مسیر را با schema فعلی همان ابزار و hash فهرست دوباره می‌سنجد و در نگاشت اتصال ذخیره می‌کند. اگر outputSchema وجود نداشته باشد، مسیر رسید قابل انتخاب نیست. این نگاشت ادعای درست‌بودن پاسخ زنده یا امکان بازیابی عملیات نیست و worker عمومی همچنان نوشتن را متوقف می‌کند. typecheck، قرارداد و 238 آزمون واحد موفق؛ تصاویر محلی بازسازی و API healthy شد. گام باز: ورودی ابزار انتشار، idempotency/status و آزمون پاسخ واقعی در گردش‌کار worker.
+
+# 2026-12-22 — نگاشت ورودی انتشار MCP
+
+در فرم اتصال، فیلد ورودی ابزار انتشار برای شناسهٔ پیش‌نویس و در صورت وجود برای کلید عملیات انتخاب می‌شود. API schema را دوباره می‌خواند و فقط مسیر رشته‌ای همان ابزار را می‌پذیرد؛ هیچ فیلد اجباری دیگری نباید بی‌نگاشت بماند. این نگاشت همراه hash ساختار در config و binding قصد انتشار ثبت می‌شود. typecheck، قرارداد و 239 آزمون واحد موفق بودند. مسیر اجرای عمومی worker همچنان بسته است؛ پذیرش واقعی رسید و قابلیت بازیابی وضعیت لازم است.
+
+# 2026-12-22 — نگاشت ابزار پیگیری وضعیت MCP
+
+در فرم اتصال، ابزار سوم برای جست‌وجوی وضعیت عملیات و مسیر ورودی کلید عملیات، وضعیت، شناسه و نشانی خروجی قابل انتخاب است. API ابزار و مسیرها را از schema فعلی دوباره می‌سنجد: فیلدها باید رشته‌ای باشند، خروجی‌ها تکراری نباشند و ورودی اجباری دیگری بی‌نگاشت نماند. انتخاب با hash نگاشت به قصد انتشار وابسته است. 240 آزمون واحد موفق، 1 skip، 0 شکست؛ typecheck و قرارداد موفق. اجرای نوشتنی عمومی هنوز بسته است؛ معنی مقدارهای وضعیت و رفتار واقعی idempotency در سایت باید با آزمون پذیرش اثبات شود.
+
+# 2026-12-22 — تفسیر محافظه‌کارانهٔ پاسخ پیگیری MCP
+
+مدیر مقدار دقیق وضعیت موفق را کنار مسیرهای ابزار پیگیری ثبت می‌کند. تابع تفسیر پاسخ فقط وقتی موفقیت می‌دهد که وضعیت دقیقاً برابر مقدار بازبینی‌شده، شناسه غیرخالی و URL معتبر HTTPS روی همان origin باشد؛ سایر پاسخ‌ها، از جمله «یافت نشد»، نامعلوم می‌مانند و مجوز ارسال دوباره نیستند. مسیرهای خطرناک شیء رد می‌شوند. 241 آزمون واحد موفق، 1 skip، 0 شکست؛ typecheck و قرارداد موفق. آزمون زندهٔ پاسخ هنوز ممکن نشده، چون اتصال عمومی فعلی فقط کشف خواندنی دارد و کلید عملیات واقعی از یک اجرای عمومی ثبت‌شده موجود نیست. انتشار عمومی همچنان بسته است.
+
+# 2026-12-22 — آماده‌سازی و آداپتر ساخت پیش‌نویس عمومی MCP
+
+نقش `operation_key` به نگاشت ورودی مقاله افزوده شد: مولد آن را در متن JSON نمی‌نویسد و آداپتر هنگام اجرا کلید پایدار ActionIntent را در همان مسیر قرار می‌دهد. آداپتر `createArticleDraft` جدا از انتشار پیاده شد؛ قبل از فراخوانی، قصد/نسخه/hash محتوا و hash تازهٔ ابزارها را می‌سنجد و فقط ابزار ساخت بازبینی‌شده را اجرا می‌کند. خروجی باید شناسهٔ پیش‌نویس داشته باشد. guard قابلیت `draft_write` نیز روی این متد اعمال می‌شود. آزمون ساختگی آداپتر گذشت؛ 243 آزمون واحد موفق، 1 skip، 0 شکست؛ typecheck و قرارداد موفق. اتصال عمومی فعلی قابلیت نوشتن را هنوز `needs_access` می‌داند و هیچ ActionIntent مستقل برای ساخت پیش‌نویس به worker وصل نشده؛ بنابراین در Docker فعلی ابزار نوشتنی فراخوانی نمی‌شود. آزمون زنده و انتشار انجام نشد.
+
+# 2026-12-22 — ActionIntent مستقل ساخت پیش‌نویس MCP
+
+مسیر API و دکمهٔ «درخواست ساخت پیش‌نویس در سایت» برای اتصال عمومی اضافه شد. قصد `draft_write` با نسخهٔ محتوا، hash نگاشت، کلید پایدار و تأیید انسانی ثبت می‌شود. worker شاخهٔ مستقل دارد: در موفقیت فقط شناسهٔ پیش‌نویس را روی قصد ثبت می‌کند، publication نمی‌سازد و محتوا را published نمی‌کند؛ نتیجهٔ نامعلوم هرگز خودکار دوباره ارسال نمی‌شود. ثبت دستیِ این قصد نیز نمی‌تواند از مسیر انتشار دستی، مقاله را published کند. قابلیت `draft_write` عمومی هنوز `needs_access` است؛ در Docker فعلی پس از تأیید به بررسی دستی می‌رود و ابزار نوشتنی فراخوانی نمی‌شود. مهاجرت 0009 اجازهٔ پیش‌نویس نسخهٔ تازه را پس از موفقیت نسخهٔ قبلی می‌دهد و از پیش‌نویس تکراری همان نسخه جلوگیری می‌شود. Docker Desktop به schema 0009 مهاجرت کرد و API healthy/Dashboard HTTP 200 شد. آزمون پذیرش تازه 1/1، پذیرش قبلی 133/133، واحد 243 pass/1 skip، typecheck/قرارداد موفق؛ آزمون نگهبان backup در لینوکس 7/7. آزمون زندهٔ ابزار ساخت و رسید هنوز انجام نشده است.
+
+# 2026-12-22 — پایلوت اتصال عمومی لوکا و فیلدهای سیستمی مقاله
+
+اعتبارنامهٔ ذخیره‌شدهٔ لوکا با مسیر مالک و Vault، بدون نمایش secret، برای اتصال مستقل `mcp-generic-v1` بازاستفاده شد. اتصال با scopeهای `articles.read articles.draft.write articles.publish` فعال است و چهار ابزار `content_health`، `create_article_draft`، `publish_article` و `get_operation_status` از خود MCP کشف شدند. اتصال فقط خواندنی قبلی هم هنوز فعال است و باید پاکسازی شود. هیچ ابزار نوشتنی فراخوانی نشد.
+
+کشف schema نشان داد ورودی پیش‌نویس لوکا ثابت‌های `protocol`/`status`، شناسهٔ محتوا، نسخه، شناسهٔ قصد، hash و کلید عملیات با پیشوند `draft-` می‌خواهد. نگاشت عمومی اکنون ثابت‌های اعلام‌شده در schema را در JSON تولیدی می‌گذارد و فیلدهای سیستمی را هنگام اجرای قصد از دادهٔ معتبر استودیو تزریق می‌کند. پیشوند ثابت کلید عملیات از regex لنگردار schema استخراج و به نگاشت و binding قصد وصل شد. outputSchema ابزار لوکا فقط `payload: true` را اعلام می‌کند و مسیر typed شناسهٔ پیش‌نویس را نشان نمی‌دهد؛ بنابراین رسید ساخت پیش‌نویس هنوز قابل بازبینی و پذیرش نیست. `draft_write` عمومی همچنان `needs_access` است. 245 آزمون واحد موفق، 1 skip، 0 شکست؛ typecheck و قرارداد موفق. گام بعد: مسیر رسید در payload مبهم را با بازبینی صریح و آزمون زندهٔ کنترل‌شده حل کنیم، سپس فقط پیش‌نویس تأییدشده را بسازیم.
+
+# 2026-12-22 — مسیر رسید پیش‌نویس در خروجی مبهم MCP
+
+برای outputSchemaهایی که زیرشاخهٔ رسید را اعلام نمی‌کنند (مثل `payload: true` لوکا)، مدیر اکنون می‌تواند مسیر مشخص شناسهٔ پیش‌نویس را در فرم اتصال ثبت کند. API مسیر را فقط زیر ریشهٔ مبهم اعلام‌شدهٔ همان ابزار یا فیلد عددی/رشته‌ای صریح می‌پذیرد و hash schema و binding قصد را به آن وابسته می‌کند. آداپتر در زمان پاسخ، `isError`، کد وضعیت خارج از 2xx، resource ناسازگار و شناسهٔ تهی/نامعتبر را نتیجهٔ نامعلوم می‌گیرد؛ شناسهٔ عددی صحیح مثبت را به رشتهٔ رسید تبدیل می‌کند. این امکان به‌تنهایی قابلیت نوشتن را باز نمی‌کند. typecheck، قرارداد و 245 آزمون واحد موفق (1 skip)؛ آزمون ساختگی رسید عددی و کد خطا گذشت. هیچ فراخوانی نوشتنی زنده انجام نشد. گام باز: مسیر دقیق رسید لوکا را از مستندات خود MCP/نمونهٔ پاسخ تأیید، نگاشت مقاله را کامل و یک پیش‌نویس مورد تأیید انسان را با پایلوت کنترل‌شده آزمایش کنیم.

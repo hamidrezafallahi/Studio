@@ -1,4 +1,5 @@
 import { isUsable } from '@studio/connectors';
+import { renderMappedArticleDraft, type ArticleInputField, type ArticleFieldRole } from '@studio/connector-cms';
 import {
   StudioError,
   isStudioError,
@@ -151,8 +152,36 @@ export function createRunService(
         try {
           return await deps.db.tenant(scope, async (tx) => {
             if (await contentRepo.findContentByEntry(tx, draft.entry.id)) return null;
+            let articleText = draft.text;
+            let articleQa = draft.qa_result;
+            let articleState = draft.final_state;
+            let articleMappingHash: string | null = null;
+            if (draft.entry.channel === 'website' && draft.entry.format === 'article') {
+              const rows = await connectionRepo.listConnections(tx, call.brand_id);
+              const mapped = rows.filter(row => row.status === 'active' && row.config['protocol'] === 'mcp-generic-v1' &&
+                row.config['mcp_article_mapping'] && typeof row.config['mcp_article_mapping'] === 'object');
+              if (mapped.length === 1) {
+                const config = mapped[0]!.config['mcp_article_mapping'] as Record<string, unknown>;
+                if (Array.isArray(config['fields']) && config['field_roles'] && typeof config['field_roles'] === 'object') {
+                  articleMappingHash = typeof config['schema_hash'] === 'string' ? config['schema_hash'] : null;
+                  const rendered = renderMappedArticleDraft({ fields: config['fields'] as ArticleInputField[],
+                    field_roles: config['field_roles'] as Record<string, ArticleFieldRole> }, {
+                    title: draft.title_fa, text: draft.text,
+                    slug: 'studio-' + draft.entry.id.replace(/-/g, '').slice(0, 24),
+                  });
+                  articleText = rendered.text;
+                  if (rendered.issues.length) {
+                    articleState = 'needs_revision';
+                    articleQa = { ...articleQa, status: 'fail', checks: [...articleQa.checks, {
+                      id: 'mcp_article_mapping', severity: 'error', passed: false,
+                      message_fa: `ساختار مقاله ${rendered.issues.length} فیلد نیازمند اصلاح دارد.`,
+                    }] };
+                  }
+                }
+              }
+            }
             // مسیر کامل ماشین حالت اعتبارسنجی می‌شود حتی اگر گام‌ها در یک تراکنش ثبت شوند.
-            const path = ['brief', 'researching', 'drafting', 'validating', draft.final_state] as const;
+            const path = ['brief', 'researching', 'drafting', 'validating', articleState] as const;
             for (let index = 1; index < path.length; index += 1) {
               assertTransition(contentMachine, path[index - 1] as (typeof path)[number], path[index] as (typeof path)[number]);
             }
@@ -180,24 +209,24 @@ export function createRunService(
               brand_id: call.brand_id,
               content_id: item.id,
               revision: 1,
-              text: draft.text,
+              text: articleText,
               source_refs: draft.source_refs,
               claims: draft.claims,
-              qa_result: draft.qa_result,
+              qa_result: articleQa,
               hash: hashContentRevision({
-                text: draft.text,
+                text: articleText,
                 asset_ids: [],
                 source_refs: draft.source_refs,
                 claims: draft.claims,
               }),
-              generator: draft.generator,
+              generator: { ...draft.generator, ...(articleMappingHash ? { mapping_hash: articleMappingHash } : {}) },
               note: null,
               created_by: `run:${run.id}`,
             });
             await contentRepo.updateContentState(tx, item.id, item.version, {
-              state: draft.final_state,
+              state: articleState,
               current_revision: 1,
-              qa_status: draft.qa_result.status,
+              qa_status: articleQa.status,
             });
             await planRepo.linkEntryContent(tx, draft.entry.id, item.id);
             return { content_id: item.id };

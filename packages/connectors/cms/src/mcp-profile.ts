@@ -25,7 +25,10 @@ export type ContentMcpArguments = Record<string, unknown>;
  * No general-purpose tool execution, client sampling, elicitation, or remote schema execution. */
 export interface ContentMcpSession {
   listTools(): Promise<readonly string[]>;
+  describeTools?(): Promise<readonly import('./generic-discovery.ts').DiscoveredMcpTool[]>;
   callTool(name: ContentMcpTool, args: ContentMcpArguments): Promise<unknown>;
+  /** Generic profile only: caller must recheck discovery and selected mapping. */
+  callReviewedTool?(name: string, args: ContentMcpArguments): Promise<unknown>;
   close(): Promise<void>;
 }
 export type ContentMcpSessionFactory = (options: {

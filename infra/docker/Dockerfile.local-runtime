@@ -1,0 +1,15 @@
+# Docker Desktop fallback for this source-only MCP slice; both base image and deps are pre-existing.
+FROM studio-runtime:t04-dev
+USER root
+COPY --chown=node:node packages/connectors/cms/src/ /app/packages/connectors/cms/src/
+COPY --chown=node:node packages/connectors/src/index.ts /app/packages/connectors/src/index.ts
+COPY --chown=node:node packages/contracts/src/ /app/packages/contracts/src/
+COPY --chown=node:node packages/data/src/repos/execution.ts /app/packages/data/src/repos/execution.ts
+COPY --chown=node:node packages/data/migrations/0009_generic_mcp_draft_intent.sql /app/packages/data/migrations/0009_generic_mcp_draft_intent.sql
+COPY --chown=node:node packages/orchestration/src/connections.ts /app/packages/orchestration/src/connections.ts
+COPY --chown=node:node packages/orchestration/src/runs.ts /app/packages/orchestration/src/runs.ts
+COPY --chown=node:node packages/orchestration/src/execution.ts /app/packages/orchestration/src/execution.ts
+COPY --chown=node:node apps/api/src/app.ts /app/apps/api/src/app.ts
+COPY --chown=node:node infra/docker/scripts/pilot-clone-mcp.ts /app/infra/docker/scripts/pilot-clone-mcp.ts
+COPY --chown=node:node infra/docker/scripts/local-pilot-entrypoint.mjs /app/infra/docker/scripts/local-pilot-entrypoint.mjs
+USER node

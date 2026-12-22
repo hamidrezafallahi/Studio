@@ -27,7 +27,7 @@ export async function seedStudio({docker,query,pg,root,mount}){
     sql(docker,pg,'SET ROLE studio_migrator; BEGIN;\n'+content+'\nINSERT INTO schema_migrations(version,name,checksum) VALUES ('+[version,name.replace(/\.sql$/,''),checksum].map(lit).join(',')+'); COMMIT;');
     migrations.push({version,checksum});
   }
-  assert.equal(migrations.at(-1).version,'0008','review this fixture before changing the source schema');
+  assert.equal(migrations.at(-1).version,'0009','review this fixture before changing the source schema');
   const workspace=randomUUID(),brand=randomUUID(),otherBrand=randomUUID(),secretId=randomUUID(),connection=randomUUID();
   const contentIds=[randomUUID(),randomUUID(),randomUUID()];
   const intents=[randomUUID(),randomUUID(),randomUUID()];
@@ -177,7 +177,7 @@ export async function verifyStudio({docker,query,source,restored,fixture}){
   query(pg,app(f.otherBrand,invisible));
   query(pg,app(f.websiteBrand,"DO $$ BEGIN UPDATE action_intents SET state='manual_required',version=version+1 WHERE id="+committed+"; IF NOT FOUND THEN RAISE EXCEPTION 'ordinary transition blocked'; END IF; END $$"));
   assert.deepEqual(safetySnapshot(query,pg),before);
-  console.log('T05 DR 0008 PASS: committed and uncommitted unknown intents, trigger, idempotency, RLS and rollback-only transition preserved');
+  console.log('T05 DR 0009 PASS: committed and uncommitted unknown intents, trigger, idempotency, RLS and rollback-only transition preserved');
   assert.equal(query(pg,"SELECT count(*) FROM pg_roles WHERE rolname IN ('studio_app','studio_migrator') AND NOT rolcanlogin"),'2');
   assert.equal(docker(['ps','-aq','--no-trunc','--filter','label=studio.recovery.id='+restored.project],{encoding:'utf8'}).trim(),pg);
 }

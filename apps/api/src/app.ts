@@ -307,7 +307,10 @@ export async function buildApp(options: ApiOptions): Promise<FastifyInstance> {
     setBrandStatus: (ctx) => studio.brands.setStatus(ctx.brand(), ctx.body.status),
     listConnections: async (ctx) => ({ items: await studio.connections.list(ctx.brand()) }),
     createConnection: (ctx) => studio.connections.create(ctx.brand(), ctx.body),
+    cloneMcpCredential: (ctx) => studio.connections.cloneMcpCredential(ctx.brand(), ctx.params.connection_id, ctx.body.resource_url, ctx.body.scope),
     testConnection: (ctx) => studio.connections.test(ctx.brand(), ctx.params.connection_id),
+    describeMcpTools: (ctx) => studio.connections.describeMcpTools(ctx.brand(), ctx.params.connection_id),
+    reviewMcpArticleMapping: (ctx) => studio.connections.reviewMcpArticleMapping(ctx.brand(), ctx.params.connection_id, ctx.body),
     revokeConnection: (ctx) => studio.connections.revoke(ctx.brand(), ctx.params.connection_id),
     listConnectionAccounts: async (ctx) => ({
       items: await studio.connections.listAccounts(ctx.brand(), ctx.params.connection_id),
@@ -334,6 +337,8 @@ export async function buildApp(options: ApiOptions): Promise<FastifyInstance> {
     updatePolicy: (ctx) => studio.brands.updatePolicy(ctx.brand(), ctx.body),
     createPublishIntent: (ctx) =>
       studio.execution.createPublishIntent(ctx.brand(), ctx.params.content_id, ctx.body),
+    createDraftIntent: (ctx) =>
+      studio.execution.createDraftIntent(ctx.brand(), ctx.params.content_id, ctx.body),
     listIntents: async (ctx) => ({ items: await studio.execution.listIntents(ctx.brand(), ctx.query) }),
     getIntent: (ctx) => studio.execution.getIntent(ctx.brand(), ctx.params.intent_id),
     decideApproval: (ctx) => studio.execution.decideApproval(ctx.brand(), ctx.params.intent_id, ctx.body),

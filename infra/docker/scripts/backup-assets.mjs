@@ -1,4 +1,4 @@
-// Schema 0008 retains the reviewed 0007 asset reference contract: migration 0008 adds only a receipt trigger/function, no asset table or reference. Later migrations require review.
+// Schema 0009 retains the reviewed 0007 asset reference contract: migrations 0008/0009 change receipt and intent constraints, not asset tables or references. Later migrations require review.
 import { AssetTarValidator } from './backup-ustar.mjs';
 import { createHash } from 'node:crypto';
 import { MAX_PAYLOAD,checkSize } from './backup-limits.mjs';

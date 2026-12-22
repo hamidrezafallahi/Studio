@@ -1774,6 +1774,160 @@
         }
       }
     },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/clone-mcp-credential": {
+      "post": {
+        "operationId": "cloneMcpCredential",
+        "tags": [
+          "connections"
+        ],
+        "summary": "ساخت اتصال عمومی با کپی امن اعتبارنامهٔ MCP همین برند",
+        "x-scope": "brand",
+        "x-min-role": "owner",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resource_url": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "uri"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "resource_url"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/test": {
       "post": {
         "operationId": "testConnection",
@@ -1891,6 +2045,590 @@
             "sessionCookie": []
           }
         ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/mcp-tools": {
+      "get": {
+        "operationId": "describeMcpTools",
+        "tags": [
+          "connections"
+        ],
+        "summary": "نمایش خواندنی ابزارها و ساختار ورودی MCP",
+        "x-scope": "brand",
+        "x-min-role": "editor",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema_hash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "input_schema": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "output_schema": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {}
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "article_fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "min_length": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "max_length": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "constant": {
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "null"
+                                  ]
+                                },
+                                "suggested_role": {
+                                  "type": "string",
+                                  "enum": [
+                                    "title",
+                                    "body",
+                                    "slug",
+                                    "intro",
+                                    "conclusion",
+                                    "excerpt",
+                                    "meta_description",
+                                    "meta_keywords",
+                                    "operation_key",
+                                    "content_id",
+                                    "revision",
+                                    "intent_id",
+                                    "content_hash",
+                                    "unmapped"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "type",
+                                "required",
+                                "min_length",
+                                "max_length",
+                                "suggested_role"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "output_fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "min_length": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "max_length": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "constant": {
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "type",
+                                "required",
+                                "min_length",
+                                "max_length"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "description",
+                          "input_schema",
+                          "output_schema",
+                          "article_fields",
+                          "output_fields"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "schema_hash",
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/mcp-article-mapping": {
+      "post": {
+        "operationId": "reviewMcpArticleMapping",
+        "tags": [
+          "connections"
+        ],
+        "summary": "ذخیرهٔ انتخاب ابزارهای مقاله برای schema کشف‌شده؛ بدون اجازهٔ اجرا",
+        "x-scope": "brand",
+        "x-min-role": "owner",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CAPABILITY: این قابلیت برای این اتصال در دسترس نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "draft_tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "publish_tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "schema_hash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "field_roles": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "title",
+                        "body",
+                        "slug",
+                        "intro",
+                        "conclusion",
+                        "excerpt",
+                        "meta_description",
+                        "meta_keywords",
+                        "operation_key",
+                        "content_id",
+                        "revision",
+                        "intent_id",
+                        "content_hash",
+                        "unmapped"
+                      ]
+                    }
+                  },
+                  "draft_receipt_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "receipt_paths": {
+                    "type": "object",
+                    "properties": {
+                      "draft_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "published_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "published_url": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "draft_id",
+                      "published_id",
+                      "published_url"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "publish_inputs": {
+                    "type": "object",
+                    "properties": {
+                      "draft_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "idempotency_key": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "draft_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "status_mapping": {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "input_key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "status": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "external_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "external_url": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "success_value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "input_key",
+                      "status",
+                      "external_id",
+                      "external_url",
+                      "success_value"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "draft_tool",
+                  "publish_tool",
+                  "schema_hash",
+                  "field_roles"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/v1/workspaces/{workspace_id}/brands/{brand_id}/connections/{connection_id}/revoke": {
@@ -4499,6 +5237,145 @@
           "execution"
         ],
         "summary": "ثبت قصد انتشار یک محتوا روی یک اتصال (ActionIntent با کلید یکتایی)",
+        "x-scope": "brand",
+        "x-min-role": "editor",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "brand_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "x-csrf-token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "نشانهٔ CSRF همان نشست"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "موفق",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntentView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: ورودی نامعتبر است.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: ابتدا وارد حساب خود شوید.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: شما به این بخش دسترسی ندارید. | CSRF_FAILED: درخواست به دلیل نبود نشانهٔ امنیتی معتبر رد شد؛ صفحه را تازه کنید. | POLICY_DENIED: سیاست اختیار مالک این اقدام را مجاز نمی‌داند.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: مورد خواسته‌شده پیدا نشد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IDEMPOTENCY_KEY_REUSED: این کلید یکتایی قبلاً برای درخواست دیگری استفاده شده است. | INVALID_TRANSITION: این تغییر وضعیت مجاز نیست. | CONFLICT: این درخواست با وضعیت فعلی سازگار نیست.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL: خطای داخلی رخ داد.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePublishIntentBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{workspace_id}/brands/{brand_id}/content/{content_id}/draft-intents": {
+      "post": {
+        "operationId": "createDraftIntent",
+        "tags": [
+          "execution"
+        ],
+        "summary": "ثبت قصد مستقل ساخت پیش‌نویس مقاله در سایت MCP",
         "x-scope": "brand",
         "x-min-role": "editor",
         "parameters": [
@@ -8328,6 +9205,159 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]{0,63}$"
           },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp_article_mapping": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "draft_tool": {
+                    "type": "string"
+                  },
+                  "publish_tool": {
+                    "type": "string"
+                  },
+                  "schema_hash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "reviewed_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "field_paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "field_roles": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "title",
+                        "body",
+                        "slug",
+                        "intro",
+                        "conclusion",
+                        "excerpt",
+                        "meta_description",
+                        "meta_keywords",
+                        "operation_key",
+                        "content_id",
+                        "revision",
+                        "intent_id",
+                        "content_hash",
+                        "unmapped"
+                      ]
+                    }
+                  },
+                  "required_paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "operation_key_prefix": {
+                    "type": "string"
+                  },
+                  "draft_receipt_path": {
+                    "type": "string"
+                  },
+                  "receipt_paths": {
+                    "type": "object",
+                    "properties": {
+                      "draft_id": {
+                        "type": "string"
+                      },
+                      "published_id": {
+                        "type": "string"
+                      },
+                      "published_url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "draft_id",
+                      "published_id",
+                      "published_url"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "publish_inputs": {
+                    "type": "object",
+                    "properties": {
+                      "draft_id": {
+                        "type": "string"
+                      },
+                      "idempotency_key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "draft_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "status_mapping": {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string"
+                      },
+                      "input_key": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "external_id": {
+                        "type": "string"
+                      },
+                      "external_url": {
+                        "type": "string"
+                      },
+                      "success_value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "input_key",
+                      "status",
+                      "external_id",
+                      "external_url",
+                      "success_value"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "draft_tool",
+                  "publish_tool",
+                  "schema_hash",
+                  "reviewed_at",
+                  "field_paths",
+                  "field_roles",
+                  "required_paths"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title_fa": {
             "type": "string"
           },
@@ -8404,6 +9434,8 @@
           "id",
           "brand_id",
           "provider",
+          "protocol",
+          "mcp_article_mapping",
           "title_fa",
           "label",
           "status",
@@ -9349,6 +10381,10 @@
               "string",
               "null"
             ]
+          },
+          "mapping_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [

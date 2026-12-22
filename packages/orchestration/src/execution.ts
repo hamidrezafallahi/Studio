@@ -172,11 +172,12 @@ export function createExecutionService(
     return { amount_minor: typeof quoted === 'number' && quoted > 0 ? Math.trunc(quoted) : 0, currency: 'IRR' };
   }
 
-  async function currentHash(tx: Tx, contentId: string): Promise<{ revision: number; hash: string; text: string }> {
+  async function currentHash(tx: Tx, contentId: string): Promise<{ revision: number; hash: string; text: string; mappingHash: string | null }> {
     const revisions = await contentRepo.listRevisions(tx, contentId);
     const latest = revisions[0];
     if (!latest) throw new StudioError('CONFLICT', { message_fa: 'این محتوا هنوز متنی ندارد.' });
-    return { revision: latest.revision, hash: latest.hash, text: latest.text };
+    return { revision: latest.revision, hash: latest.hash, text: latest.text,
+      mappingHash: latest.generator.mapping_hash ?? null };
   }
 
   async function capabilityUsable(tx: Tx, row: ConnectionRow, action: string): Promise<{ usable: boolean; reason: string }> {
@@ -245,6 +246,27 @@ export function createExecutionService(
 
   function isContentV2(row: ConnectionRow): boolean {
     return row.provider === 'cms' && isSignedContentProtocol(row.config['protocol']);
+  }
+
+  function isGenericMcp(row: ConnectionRow): boolean {
+    return row.provider === 'cms' && row.config['protocol'] === 'mcp-generic-v1';
+  }
+
+  function genericMcpBinding(row: ConnectionRow): string | null {
+    if (!isGenericMcp(row) || !row.secret_ref || typeof row.config['base_url'] !== 'string') return null;
+    const mapping = row.config['mcp_article_mapping'];
+    if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return null;
+    const selected = mapping as Record<string, unknown>;
+    if (typeof selected['schema_hash'] !== 'string' || !/^[a-f0-9]{64}$/.test(selected['schema_hash']) ||
+        typeof selected['draft_tool'] !== 'string' || typeof selected['publish_tool'] !== 'string' ||
+        !Array.isArray(selected['fields']) || !selected['field_roles'] || typeof selected['field_roles'] !== 'object') return null;
+    return hashObject({ connection_id: row.id, resource: row.config['base_url'], secret_ref: row.secret_ref,
+      schema_hash: selected['schema_hash'], draft_tool: selected['draft_tool'], publish_tool: selected['publish_tool'],
+      fields: selected['fields'], field_roles: selected['field_roles'],
+      operation_key_prefix: selected['operation_key_prefix'],
+      draft_receipt_path: selected['draft_receipt_path'],
+      receipt_paths: selected['receipt_paths'], publish_inputs: selected['publish_inputs'],
+      status_mapping: selected['status_mapping'] });
   }
 
   function contentAuthority(row: ConnectionRow) {
@@ -529,8 +551,13 @@ export function createExecutionService(
       };
       const capability = await capabilityUsable(tx, connection, actionType);
       const v2 = isContentV2(connection);
-      const binding = v2 ? destinationBinding(connection) : null;
-      if (v2 && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample))
+      const genericMcp = isGenericMcp(connection);
+      const genericSchemaHash = genericMcp && connection.config['mcp_article_mapping'] &&
+        typeof connection.config['mcp_article_mapping'] === 'object' && !Array.isArray(connection.config['mcp_article_mapping'])
+        ? (connection.config['mcp_article_mapping'] as Record<string, unknown>)['schema_hash'] : null;
+      const binding = v2 ? destinationBinding(connection)
+        : genericMcp && current.mappingHash === genericSchemaHash ? genericMcpBinding(connection) : null;
+      if ((v2 || genericMcp) && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample))
         throw new StudioError('VALIDATION_FAILED');
 
       let state: ActionState;
@@ -540,7 +567,7 @@ export function createExecutionService(
         decision = policyFor(brand, draft, call.actor);
         return { kind: 'denied' as const, decision };
       }
-      if (!capability.usable || (v2 && !binding)) {
+      if (!capability.usable || ((v2 || genericMcp) && !binding) || genericMcp) {
         // مسیر دستی معتبر است (ADR-007)؛ مالک خودش منتشر می‌کند، پس draft_only مانع آن نیست.
         state = 'manual_required';
         reason = 'CAPABILITY_MANUAL';
@@ -576,7 +603,8 @@ export function createExecutionService(
             format: item.format,
             destination_id: connection.external_account_id ?? connection.id,
             timezone: brand.profile.timezone,
-            ...(binding ? { content_authority_binding: binding } : {}),
+            ...(v2 && binding ? { content_authority_binding: binding } : {}),
+            ...(genericMcp && binding ? { mcp_mapping_binding: binding } : {}),
           },
           payload_ref: `content://${contentId}/revisions/${current.revision}`,
           payload_hash: current.hash,
@@ -644,6 +672,71 @@ export function createExecutionService(
     return outcome.view;
   }
 
+  async function createDraftIntent(call: BrandCall, contentId: string, body: CreatePublishIntentBody): Promise<IntentView> {
+    return deps.db.tenant(scopeOf(call), async tx => {
+      const actionType = 'draft_write';
+      const requestHash = hashObject({ content_id: contentId, connection_id: body.connection_id, action: actionType });
+      const existing = await executionRepo.findIntentByKey(tx, call.brand_id, actionType, body.idempotency_key);
+      if (existing) {
+        if (existing.request_hash !== requestHash) throw new StudioError('IDEMPOTENCY_KEY_REUSED');
+        return one(tx, existing, true);
+      }
+      const item = await contentRepo.getContentItem(tx, contentId);
+      const connection = await connectionRepo.getConnection(tx, body.connection_id);
+      if (!item || !connection) throw notFound('محتوا یا اتصال');
+      const brand = await brands.load(tx, call.brand_id);
+      const current = await currentHash(tx, contentId);
+      const raw = connection.config['mcp_article_mapping'];
+      const mapping = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+      const roles = mapping?.['field_roles'];
+      if (!isGenericMcp(connection) || connection.status !== 'active' || item.channel !== 'website' ||
+          item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample ||
+          brand.row.status !== 'active' || brand.policy.authority.paused ||
+          !['ready_for_review', 'approved'].includes(item.state) || item.qa_status === 'fail' ||
+          !mapping || current.mappingHash !== mapping['schema_hash'] ||
+          !roles || typeof roles !== 'object' || Array.isArray(roles) ||
+          Object.values(roles).filter(role => role === 'operation_key').length !== 1 ||
+          !(mapping['draft_receipt_path'] || mapping['receipt_paths']) || !genericMcpBinding(connection))
+        throw new StudioError('VALIDATION_FAILED', { message_fa: 'پیش‌نویس مقاله و نگاشت MCP برای ساخت در سایت آماده نیستند.' });
+      if (await executionRepo.findLiveIntent(tx, contentId, connection.id, actionType))
+        throw new StudioError('CONFLICT');
+      const completed = await tx.query(
+        `SELECT 1 FROM action_intents WHERE brand_id=$1 AND content_id=$2 AND connection_id=$3
+           AND content_revision=$4 AND action_type='draft_write' AND state='succeeded' LIMIT 1`,
+        [call.brand_id, contentId, connection.id, current.revision]);
+      if (completed.rowCount) throw new StudioError('CONFLICT', {
+        message_fa: 'این نسخه پیش‌تر در همین سایت به‌صورت پیش‌نویس ساخته شده است.',
+      });
+      const now = deps.now();
+      let intent: IntentRow;
+      try { intent = await withSavepoint(tx, () => executionRepo.insertIntent(tx, {
+        workspace_id: call.workspace_id, brand_id: call.brand_id, actor_id: call.actor.id,
+        action_type: actionType, category: 'external_change', connection_id: connection.id,
+        content_id: contentId, content_revision: current.revision, channel: item.channel, format: item.format,
+        target: { connection_id: connection.id, channel: item.channel, format: item.format,
+          destination_id: connection.external_account_id ?? connection.id, timezone: brand.profile.timezone,
+          mcp_mapping_binding: genericMcpBinding(connection) },
+        payload_ref: `content://${contentId}/revisions/${current.revision}`, payload_hash: current.hash,
+        idempotency_key: body.idempotency_key, request_hash: requestHash,
+        provider_key: `${typeof mapping['operation_key_prefix'] === 'string' ? mapping['operation_key_prefix'] : 'intent-'}${randomUUID()}`, estimated_cost: { amount_minor: 0, currency: 'IRR' },
+        state: 'awaiting_approval', policy_revision: brand.policy.revision, policy_reason: 'REVIEW_REQUIRED',
+        scheduled_at_utc: now.toISOString(), expires_at: new Date(now.getTime() + PUBLISH_GRACE_MS).toISOString(),
+        is_sample: false,
+      })); } catch (error) {
+        if (isUniqueViolation(error, executionRepo.INTENT_IDEMPOTENCY_CONSTRAINT)) {
+          const raced = await executionRepo.findIntentByKey(tx, call.brand_id, actionType, body.idempotency_key);
+          if (raced && raced.request_hash === requestHash) return one(tx, raced, true);
+          throw new StudioError('IDEMPOTENCY_KEY_REUSED');
+        }
+        if (isUniqueViolation(error, executionRepo.INTENT_LIVE_CONSTRAINT)) throw new StudioError('CONFLICT');
+        throw error;
+      }
+      await audit(tx, call, { action: 'intent.create', target_type: 'action_intent', target_id: intent.id,
+        outcome: 'succeeded', metadata: { action_type: actionType, content_revision: current.revision } });
+      return one(tx, intent);
+    });
+  }
+
   async function decideApproval(call: BrandCall, intentId: string, body: DecideApprovalBody): Promise<IntentView> {
     if (!canApprove(call.actor)) {
       throw new StudioError('FORBIDDEN', { message_fa: 'فقط مالک یا بازبین انسانی می‌تواند تأیید ثبت کند.' });
@@ -677,13 +770,13 @@ export function createExecutionService(
       });
       if (body.decision === 'approved') {
         intent = await transition(tx, intent, 'authorized', { policy_reason: 'OWNER_APPROVED' });
-        await moveContent(tx, intent.content_id, 'scheduled');
+        if (intent.action_type !== 'draft_write') await moveContent(tx, intent.content_id, 'scheduled');
         await enqueue(tx, intent, 'action.authorized', `intent:${intent.id}:authorized:${intent.version}`, call.trace_id, intent.scheduled_at_utc.toISOString());
       } else {
         intent = await transition(tx, intent, 'denied', {
           last_error: { code: 'POLICY_DENIED', message_fa: 'مالک یا بازبین این انتشار را تأیید نکرد.' },
         });
-        await moveContent(tx, intent.content_id, 'needs_revision');
+        if (intent.action_type !== 'draft_write') await moveContent(tx, intent.content_id, 'needs_revision');
       }
       await audit(tx, call, {
         action: 'intent.approval',
@@ -721,7 +814,7 @@ export function createExecutionService(
     return deps.db.tenant(scopeOf(call), async (tx) => {
       let intent = await executionRepo.getIntent(tx, intentId, true);
       if (!intent) throw notFound('قصد اجرا');
-      if (intent.state !== 'failed' || Object.hasOwn(intent.target, 'article_receipt_hash')) {
+      if (intent.state !== 'failed' || intent.action_type === 'draft_write' || Object.hasOwn(intent.target, 'article_receipt_hash')) {
         throw new StudioError('INVALID_TRANSITION', {
           message_fa:
             intent.state === 'unknown'
@@ -817,6 +910,9 @@ export function createExecutionService(
       }
       const intent = await executionRepo.getIntent(tx, task.intent_id, true);
       if (!intent) throw notFound('قصد اجرا');
+      if (intent.action_type === 'draft_write') throw new StudioError('UNSUPPORTED_CAPABILITY', {
+        message_fa: 'گزارش دستی پیش‌نویس نباید به‌عنوان انتشار مقاله ثبت شود؛ این قصد را لغو یا از مسیر رسید پیش‌نویس پیگیری کنید.',
+      });
       if (intent.state !== 'manual_required') {
         throw new StudioError('INVALID_TRANSITION', { message_fa: 'قصد این کار دستی دیگر منتظر انتشار دستی نیست.' });
       }
@@ -1034,10 +1130,26 @@ export function createExecutionService(
     const { intent, connection } = loaded;
     if (!intent || !connection) return { status: 'cancelled', outcome: 'missing' };
     if (intent.state !== 'executing' && intent.state !== 'unknown') return { status: 'succeeded', outcome: `noop:${intent.state}` };
+    if (intent.action_type === 'draft_write') {
+      return deps.db.tenant(scope, async tx => {
+        const fresh = await executionRepo.getIntent(tx, intentId, true);
+        if (!fresh || (fresh.state !== 'executing' && fresh.state !== 'unknown'))
+          return { status: 'succeeded', outcome: 'noop' };
+        const unknown = fresh.state === 'executing' ? await transition(tx, fresh, 'unknown', {
+          last_error: { code: 'UNKNOWN_OUTCOME', message_fa: 'نتیجهٔ ساخت پیش‌نویس روشن نیست.' },
+        }) : fresh;
+        const manual = await transition(tx, unknown, 'manual_required');
+        await createManualTask(tx, manual, 'UNKNOWN_OUTCOME',
+          'پیش‌نویس را در سایت با کلید عملیات بررسی کنید؛ ارسال دوبارهٔ خودکار انجام نمی‌شود.');
+        return { status: 'succeeded', outcome: 'draft_unknown_manual' };
+      });
+    }
 
     const boundV2 = isContentV2(connection) || Boolean(intent.target['content_authority_binding']);
+    const boundGeneric = isGenericMcp(connection) || Boolean(intent.target['mcp_mapping_binding']);
     let status: ConnectorResult;
     try {
+      if (boundGeneric) throw new StudioError('UNSUPPORTED_CAPABILITY');
       if (boundV2 && (!isContentV2(connection) || !intent.target['content_authority_binding'] ||
           intent.target['content_authority_binding'] !== destinationBinding(connection)))
         throw new StudioError('STALE_REVISION');
@@ -1066,14 +1178,14 @@ export function createExecutionService(
       if (!fresh || (fresh.state !== 'executing' && fresh.state !== 'unknown')) {
         return { status: 'succeeded' as const, outcome: 'noop' };
       }
-      if (status.status === 'succeeded' && (!boundV2 ||
+      if (status.status === 'succeeded' && !boundGeneric && (!boundV2 ||
           (typeof intent.target['article_receipt_hash'] === 'string' &&
            fresh.target['article_receipt_hash'] === intent.target['article_receipt_hash'] &&
            fresh.target['content_authority_binding'] === intent.target['content_authority_binding']))) {
         await recordSuccess(tx, call, fresh, status, 'reconciled');
         return { status: 'succeeded' as const, outcome: 'reconciled_succeeded' };
       }
-      if (!boundV2 && status.status === 'failed' && status.error_code === 'NOT_FOUND') {
+      if (!boundV2 && !boundGeneric && status.status === 'failed' && status.error_code === 'NOT_FOUND') {
         // Content API v2 always requires positive reconciliation evidence; even a
         // future adapter returning NOT_FOUND must never automatically resend it.
         // ارائه‌دهنده هیچ ردی ندارد: اثبات عدم انتشار؛ ارسال دوباره با همان کلید پایدار امن است.
@@ -1108,7 +1220,91 @@ export function createExecutionService(
     });
   }
 
+  async function executeDraft(job: ClaimedJob, call: BrandCall): Promise<JobOutcome> {
+    const scope = scopeOf(call);
+    type DraftPrepared = { kind: 'done'; outcome: JobOutcome } |
+      { kind: 'send'; intent: IntentRow; connection: ConnectionRow; text: string; timezone: string };
+    const prepared: DraftPrepared = await deps.db.tenant(scope, async tx => {
+      let intent = await executionRepo.getIntent(tx, job.ref_id, true);
+      if (!intent || intent.action_type !== 'draft_write')
+        return { kind: 'done', outcome: { status: 'cancelled', outcome: 'missing_draft_intent' } };
+      if (intent.state === 'executing' || intent.state === 'unknown') {
+        const unknown = intent.state === 'executing' ? await transition(tx, intent, 'unknown', {
+          last_error: { code: 'UNKNOWN_OUTCOME', message_fa: 'نتیجهٔ ساخت پیش‌نویس روشن نیست.' },
+        }) : intent;
+        const manual = await transition(tx, unknown, 'manual_required');
+        await createManualTask(tx, manual, 'UNKNOWN_OUTCOME',
+          'سایت را برای پیش‌نویس با این کلید عملیات بررسی کنید؛ ارسال دوباره خودکار انجام نمی‌شود.');
+        return { kind: 'done', outcome: { status: 'succeeded', outcome: 'draft_unknown_manual' } };
+      }
+      if (intent.state !== 'authorized' && intent.state !== 'reserved')
+        return { kind: 'done', outcome: { status: 'cancelled', outcome: `skipped:${intent.state}` } };
+      const brand = await brands.load(tx, call.brand_id);
+      if (brand.row.status !== 'active' || brand.policy.authority.paused)
+        return { kind: 'done', outcome: { status: 'queued', outcome: 'paused',
+          run_at: new Date(deps.now().getTime() + PAUSE_RECHECK_MS) } };
+      const current = await currentHash(tx, intent.content_id);
+      const connection = await connectionRepo.getConnection(tx, intent.connection_id);
+      const approvals = (await executionRepo.listApprovals(tx, [intent.id])).get(intent.id);
+      const binding = connection ? genericMcpBinding(connection) : null;
+      if (!connection || !binding || binding !== intent.target['mcp_mapping_binding'] ||
+          current.hash !== intent.payload_hash || current.revision !== intent.content_revision ||
+          intent.is_sample || connection.is_sample || deps.now() > intent.expires_at ||
+          !hasValidApproval(approvals, intent) || approvals?.[0]?.policy_revision !== brand.policy.revision) {
+        const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
+        await transition(tx, base, 'denied', { policy_reason: 'REVISION_CHANGED',
+          last_error: { code: 'STALE_REVISION', message_fa: 'نسخه، نگاشت یا تأیید ساخت پیش‌نویس معتبر نیست.' } });
+        return { kind: 'done', outcome: { status: 'cancelled', outcome: 'stale_draft' } };
+      }
+      if (!(await capabilityUsable(tx, connection, 'draft_write')).usable) {
+        const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
+        const manual = await transition(tx, base, 'manual_required', { policy_reason: 'CAPABILITY_MANUAL' });
+        await createManualTask(tx, manual, 'DRAFT_CAPABILITY_NOT_VERIFIED',
+          'نگاشت پیش‌نویس ثبت شده اما قابلیت نوشتن این اتصال هنوز آزمون زنده نشده است.');
+        return { kind: 'done', outcome: { status: 'succeeded', outcome: 'draft_not_verified' } };
+      }
+      if (intent.state === 'authorized') intent = await transition(tx, intent, 'reserved');
+      intent = await transition(tx, intent, 'executing', { attempts_increment: true });
+      return { kind: 'send', intent, connection, text: current.text, timezone: brand.profile.timezone };
+    });
+    if (prepared.kind === 'done') return prepared.outcome;
+    const { intent, connection, text, timezone } = prepared;
+    let result: ConnectorResult | null = null;
+    try {
+      const port = connections.guardedPort(connection);
+      if (!port.createArticleDraft) throw new StudioError('UNSUPPORTED_CAPABILITY');
+      result = await port.createArticleDraft({ ...connections.connectorContext(connection, call.trace_id),
+        articleOperation: articleOperation(intent) }, {
+        action: 'draft_write', intent_id: intent.id, idempotency_key: intent.provider_key,
+        target: { connection_id: connection.id, channel: intent.channel, format: intent.format,
+          destination_id: String(intent.target['destination_id']), scheduled_at_utc: iso(intent.scheduled_at_utc), timezone },
+        content: { content_id: intent.content_id, revision: intent.content_revision,
+          text, hash: intent.payload_hash, media: [] },
+      });
+    } catch { /* A request may have reached the site: never resend automatically. */ }
+    return deps.db.tenant(scope, async tx => {
+      const fresh = await executionRepo.getIntent(tx, intent.id, true);
+      if (!fresh || fresh.state !== 'executing') return { status: 'succeeded', outcome: 'noop' };
+      if (result?.status === 'succeeded' && result.external_id) {
+        await transition(tx, fresh, 'succeeded', { result: { external_id: result.external_id,
+          external_url: null, evidence_ref: result.evidence_ref, verification: 'provider' }, last_error: null });
+        await audit(tx, call, { action: 'intent.execute', target_type: 'action_intent', target_id: intent.id,
+          outcome: 'succeeded', metadata: { action_type: 'draft_write', draft_id: result.external_id } });
+        return { status: 'succeeded', outcome: 'draft_created' };
+      }
+      const unknown = await transition(tx, fresh, 'unknown', {
+        last_error: { code: 'UNKNOWN_OUTCOME', message_fa: 'نتیجهٔ ساخت پیش‌نویس روشن نیست؛ ارسال دوباره انجام نمی‌شود.' },
+      });
+      const manual = await transition(tx, unknown, 'manual_required');
+      await createManualTask(tx, manual, 'UNKNOWN_OUTCOME',
+        'ساخت پیش‌نویس نزد سایت را با کلید عملیات بررسی کنید؛ پیش از بررسی، ارسال دوباره نکنید.');
+      return { status: 'succeeded', outcome: 'draft_unknown_manual' };
+    });
+  }
+
   async function publish(job: ClaimedJob, call: BrandCall): Promise<JobOutcome> {
+    const draftIntent = await deps.db.tenant(scopeOf(call), tx => executionRepo.getIntent(tx, job.ref_id));
+    if (draftIntent?.action_type === 'draft_write') return executeDraft(job, call);
     const scope = scopeOf(call);
 
     // ۱) بخش بحرانی پیش از side effect: همهٔ شرط‌ها دوباره بررسی و قصد به executing برده می‌شود.
@@ -1178,6 +1374,15 @@ export function createExecutionService(
       }
       const connection = await connectionRepo.getConnection(tx, intent.connection_id);
       if (!connection) return { kind: 'done', outcome: { status: 'cancelled', outcome: 'missing_connection' } };
+      if (isGenericMcp(connection) || intent.target['mcp_mapping_binding']) {
+        // Generic write receipts and recovery are not implemented yet. Even an
+        // erroneously verified capability must never turn this into a tool call.
+        const base = intent.state === 'reserved' ? await transition(tx, intent, 'authorized') : intent;
+        const manual = await transition(tx, base, 'manual_required', { policy_reason: 'CAPABILITY_MANUAL' });
+        await createManualTask(tx, manual, 'GENERIC_MCP_WRITE_NOT_READY',
+          'نگاشت مقاله ثبت شده است، اما اجرای ابزار نوشتنی و رسید قابل بازیابی هنوز آماده نیست.');
+        return { kind: 'done', outcome: { status: 'succeeded', outcome: 'manual_required' } };
+      }
       if (isContentV2(connection) || intent.target['content_authority_binding']) {
         const binding = destinationBinding(connection);
         if (!binding || intent.target['content_authority_binding'] !== binding || intent.is_sample ||
@@ -1410,6 +1615,7 @@ export function createExecutionService(
 
   return {
     createPublishIntent,
+    createDraftIntent,
     decideApproval,
     invalidateForRevision,
     retryIntent,

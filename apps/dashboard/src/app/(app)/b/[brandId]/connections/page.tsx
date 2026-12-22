@@ -43,6 +43,8 @@ const SCENARIOS = [
   ['unknown_outcome', 'نتیجهٔ نامعلوم'],
   ['provider_down', 'سرویس در دسترس نیست'],
 ] as const;
+type ArticleRole = 'title' | 'body' | 'slug' | 'intro' | 'conclusion' | 'excerpt' | 'meta_description' | 'meta_keywords' | 'operation_key' | 'content_id' | 'revision' | 'intent_id' | 'content_hash' | 'unmapped';
+const ARTICLE_ROLES: readonly ArticleRole[] = ['title','body','slug','intro','conclusion','excerpt','meta_description','meta_keywords','operation_key','content_id','revision','intent_id','content_hash','unmapped'];
 
 function ZernioAccountPicker({
   connection,
@@ -164,6 +166,46 @@ function ConnectionCard({
     await api('testConnection', { params: path });
     onChanged();
   });
+  const [mcpTools, setMcpTools] = useState<Awaited<ReturnType<typeof api<'describeMcpTools'>>> | null>(null);
+  const [draftTool, setDraftTool] = useState('');
+  const [publishTool, setPublishTool] = useState('');
+  const [fieldRoles, setFieldRoles] = useState<Record<string, ArticleRole>>({});
+  const [receiptPaths, setReceiptPaths] = useState({ draft_id: '', published_id: '', published_url: '' });
+  const [draftReceiptPath, setDraftReceiptPath] = useState('');
+  const [publishInputs, setPublishInputs] = useState({ draft_id: '', idempotency_key: '' });
+  const [statusMapping, setStatusMapping] = useState({ tool: '', input_key: '', status: '', external_id: '', external_url: '', success_value: '' });
+  const [cloneResource, setCloneResource] = useState('');
+  const [cloneScope, setCloneScope] = useState('');
+  const cloneCredential = useMutation(async () => {
+    await api('cloneMcpCredential', { params: path, body: { resource_url: cloneResource.trim(),
+      ...(cloneScope.trim() ? { scope: cloneScope.trim() } : {}) } });
+    setCloneResource('');
+    setCloneScope('');
+    onChanged();
+  });
+  const inspectMcp = useMutation(async () => {
+    const result = await api('describeMcpTools', { params: path });
+    setMcpTools(result);
+    setDraftTool('');
+    setPublishTool('');
+    setFieldRoles({});
+    setReceiptPaths({ draft_id: '', published_id: '', published_url: '' });
+    setDraftReceiptPath('');
+    setPublishInputs({ draft_id: '', idempotency_key: '' });
+    setStatusMapping({ tool: '', input_key: '', status: '', external_id: '', external_url: '', success_value: '' });
+  });
+  const saveMapping = useMutation(async () => {
+    if (!mcpTools || !draftTool || !publishTool) return;
+    await api('reviewMcpArticleMapping', { params: path,
+      body: { schema_hash: mcpTools.schema_hash, draft_tool: draftTool, publish_tool: publishTool,
+        field_roles: fieldRoles,
+        ...(draftReceiptPath.trim() ? { draft_receipt_path: draftReceiptPath.trim() } : {}),
+        ...(Object.values(receiptPaths).every(Boolean) ? { receipt_paths: receiptPaths } : {}),
+        ...(publishInputs.draft_id ? { publish_inputs: { draft_id: publishInputs.draft_id,
+          ...(publishInputs.idempotency_key ? { idempotency_key: publishInputs.idempotency_key } : {}) } } : {}),
+        ...(Object.values(statusMapping).every(Boolean) ? { status_mapping: statusMapping } : {}) } });
+    onChanged();
+  });
   const revoke = useMutation(async () => {
     await api('revokeConnection', { params: path });
     onChanged();
@@ -245,7 +287,142 @@ function ConnectionCard({
               </tbody>
             </table>
           </div>
-          <ErrorNote error={test.error ?? revoke.error} />
+          <ErrorNote error={test.error ?? revoke.error ?? inspectMcp.error ?? saveMapping.error ?? cloneCredential.error} />
+          {connection.protocol === 'content-article-mcp-v1' && !revoked ? <div className="stack stack--tight">
+            <Field label="نشانی کامل MCP برای اتصال عمومی" hint="اعتبارنامهٔ همین اتصال برای رکورد جدید جداگانه در Vault رمز می‌شود.">
+              {(props) => <input {...props} className="input ltr" type="url" placeholder="https://example.com/mcp/service"
+                value={cloneResource} onChange={(event) => setCloneResource(event.target.value)} />}
+            </Field>
+            <Field label="Scope درخواستی MCP" hint="از metadata سایت بخوانید؛ برای کشف معمولاً scope خواندن لازم است.">
+              {(props) => <input {...props} className="input ltr" value={cloneScope}
+                onChange={(event) => setCloneScope(event.target.value)} />}
+            </Field>
+            <Button small pending={cloneCredential.pending} disabled={!cloneResource.trim()}
+              onClick={() => void cloneCredential.run()}>ساخت اتصال عمومی با همین اعتبارنامه</Button>
+          </div> : null}
+          {connection.provider === 'cms' && ['content-article-mcp-v1', 'mcp-generic-v1'].includes(connection.protocol ?? '') ? (
+            <div className="stack stack--tight">
+              <Button small pending={inspectMcp.pending} onClick={() => void inspectMcp.run()}>
+                خواندن ساختار ابزارهای MCP
+              </Button>
+              {mcpTools ? <div className="stack stack--tight">
+                <p className="small muted">این فهرست فقط برای بررسی است؛ ابزارها هنوز برای ساخت یا انتشار مقاله نگاشت نشده‌اند.</p>
+                {connection.protocol === 'mcp-generic-v1' ? <div className="stack stack--tight">
+                  <p className="small muted">انتخاب ابزارها فقط نگاشت را ثبت می‌کند. اجرای ساخت و انتشار هنوز غیرفعال است.</p>
+                  <Field label="ابزار ساخت پیش‌نویس">
+                    {(props) => <select {...props} className="select" value={draftTool} onChange={(event) => {
+                      const name = event.target.value;
+                      setDraftTool(name);
+                      setFieldRoles(Object.fromEntries((mcpTools.items.find(tool => tool.name === name)?.article_fields ?? [])
+                        .map(field => [field.path, field.suggested_role])));
+                      setReceiptPaths(previous => ({ ...previous, draft_id: '' }));
+                    }}>
+                      <option value="">انتخاب کنید</option>
+                      {mcpTools.items.filter(tool => /(?:^|[_.-])(?:create|save|write)(?:[_.-]|$)/i.test(tool.name) && /(?:article|post|draft)/i.test(tool.name))
+                        .map(tool => <option key={tool.name} value={tool.name}>{tool.name}</option>)}
+                    </select>}
+                  </Field>
+                  {mcpTools.items.find(tool => tool.name === draftTool)?.article_fields.map(field => <Field key={field.path}
+                    label={`${field.path}${field.required ? ' *' : ''}`} hint={`نوع: ${field.type}`}>
+                    {(props) => <select {...props} className="select" value={fieldRoles[field.path] ?? 'unmapped'}
+                      onChange={(event) => setFieldRoles(previous => ({ ...previous,
+                        [field.path]: event.target.value as ArticleRole }))}>
+                      {ARTICLE_ROLES.map(role => <option key={role} value={role}>{role}</option>)}
+                    </select>}
+                  </Field>)}
+                  <Field label="شناسهٔ پیش‌نویس در خروجی ساخت">
+                    {(props) => <select {...props} className="select" value={receiptPaths.draft_id}
+                      onChange={(event) => setReceiptPaths(previous => ({ ...previous, draft_id: event.target.value }))}>
+                      <option value="">هنوز مشخص نیست</option>
+                      {mcpTools.items.find(tool => tool.name === draftTool)?.output_fields.filter(field => field.type === 'string')
+                        .map(field => <option key={field.path} value={field.path}>{field.path}</option>)}
+                    </select>}
+                  </Field>
+                  <Field label="مسیر رسید پیش‌نویس در خروجی مبهم (مثلاً payload.article_id)">
+                    {(props) => <input {...props} className="input ltr" value={draftReceiptPath}
+                      onChange={(event) => setDraftReceiptPath(event.target.value)} />}
+                  </Field>
+                  <Field label="ابزار انتشار">
+                    {(props) => <select {...props} className="select" value={publishTool} onChange={(event) => {
+                      setPublishTool(event.target.value);
+                      setReceiptPaths(previous => ({ ...previous, published_id: '', published_url: '' }));
+                      setPublishInputs({ draft_id: '', idempotency_key: '' });
+                    }}>
+                      <option value="">انتخاب کنید</option>
+                      {mcpTools.items.filter(tool => /(?:^|[_.-])(?:publish|release)(?:[_.-]|$)/i.test(tool.name))
+                        .map(tool => <option key={tool.name} value={tool.name}>{tool.name}</option>)}
+                    </select>}
+                  </Field>
+                  {(['draft_id', 'idempotency_key'] as const).map(key => <Field key={key}
+                    label={key === 'draft_id' ? 'فیلد شناسهٔ پیش‌نویس در ورودی انتشار' : 'فیلد کلید جلوگیری از ارسال تکراری در ورودی انتشار'}>
+                    {(props) => <select {...props} className="select" value={publishInputs[key]}
+                      onChange={(event) => setPublishInputs(previous => ({ ...previous, [key]: event.target.value }))}>
+                      <option value="">هنوز مشخص نیست</option>
+                      {mcpTools.items.find(tool => tool.name === publishTool)?.article_fields.filter(field => field.type === 'string')
+                        .map(field => <option key={field.path} value={field.path}>{field.path}{field.required ? ' *' : ''}</option>)}
+                    </select>}
+                  </Field>)}
+                  {(['published_id', 'published_url'] as const).map(key => <Field key={key}
+                    label={key === 'published_id' ? 'شناسهٔ مقاله در خروجی انتشار' : 'نشانی مقاله در خروجی انتشار'}>
+                    {(props) => <select {...props} className="select" value={receiptPaths[key]}
+                      onChange={(event) => setReceiptPaths(previous => ({ ...previous, [key]: event.target.value }))}>
+                      <option value="">هنوز مشخص نیست</option>
+                      {mcpTools.items.find(tool => tool.name === publishTool)?.output_fields.filter(field => field.type === 'string')
+                        .map(field => <option key={field.path} value={field.path}>{field.path}</option>)}
+                    </select>}
+                  </Field>)}
+                  <Field label="ابزار پیگیری وضعیت عملیات">
+                    {(props) => <select {...props} className="select" value={statusMapping.tool}
+                      onChange={(event) => setStatusMapping({ tool: event.target.value, input_key: '', status: '', external_id: '', external_url: '', success_value: '' })}>
+                      <option value="">هنوز مشخص نیست</option>
+                      {mcpTools.items.filter(tool => tool.name !== draftTool && tool.name !== publishTool)
+                        .map(tool => <option key={tool.name} value={tool.name}>{tool.name}</option>)}
+                    </select>}
+                  </Field>
+                  {statusMapping.tool ? <>
+                    <Field label="فیلد کلید عملیات در ورودی پیگیری">
+                      {(props) => <select {...props} className="select" value={statusMapping.input_key}
+                        onChange={(event) => setStatusMapping(previous => ({ ...previous, input_key: event.target.value }))}>
+                        <option value="">انتخاب کنید</option>
+                        {mcpTools.items.find(tool => tool.name === statusMapping.tool)?.article_fields.filter(field => field.type === 'string')
+                          .map(field => <option key={field.path} value={field.path}>{field.path}{field.required ? ' *' : ''}</option>)}
+                      </select>}
+                    </Field>
+                    {(['status', 'external_id', 'external_url'] as const).map(key => <Field key={key}
+                      label={key === 'status' ? 'فیلد وضعیت در خروجی پیگیری' : key === 'external_id' ? 'شناسهٔ مقاله در خروجی پیگیری' : 'نشانی مقاله در خروجی پیگیری'}>
+                      {(props) => <select {...props} className="select" value={statusMapping[key]}
+                        onChange={(event) => setStatusMapping(previous => ({ ...previous, [key]: event.target.value }))}>
+                        <option value="">انتخاب کنید</option>
+                        {mcpTools.items.find(tool => tool.name === statusMapping.tool)?.output_fields.filter(field => field.type === 'string')
+                          .map(field => <option key={field.path} value={field.path}>{field.path}</option>)}
+                      </select>}
+                    </Field>)}
+                    <Field label="مقدار دقیق وضعیت موفق" hint="همان متنی که ابزار برای انتشار موفق برمی‌گرداند؛ مثال: succeeded">
+                      {(props) => <input {...props} className="input ltr" value={statusMapping.success_value}
+                        onChange={(event) => setStatusMapping(previous => ({ ...previous, success_value: event.target.value }))} />}
+                    </Field>
+                  </> : null}
+                  <p className="small muted">ثبت مسیر رسید، انتشار را فعال نمی‌کند؛ بازیابی وضعیت و آزمون پاسخ واقعی نیز لازم است.</p>
+                  <Button small pending={saveMapping.pending} disabled={!draftTool || !publishTool}
+                    onClick={() => void saveMapping.run()}>ثبت نگاشت برای بازبینی</Button>
+                </div> : null}
+                {mcpTools.items.map((tool) => <details key={tool.name} className="card card--flat">
+                  <summary className="ltr">{tool.name}</summary>
+                  {tool.description ? <p className="small">{tool.description}</p> : null}
+                  {tool.article_fields.length ? <ul className="small ltr">
+                    {tool.article_fields.map(field => <li key={field.path}>
+                      {field.path} — {field.type}{field.required ? ' *' : ''}
+                      {field.min_length !== null ? ` min ${field.min_length}` : ''}
+                      {field.max_length !== null ? ` max ${field.max_length}` : ''}
+                    </li>)}
+                  </ul> : null}
+                  <pre className="small ltr" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                  {tool.output_fields.length ? <p className="small ltr">Output: {tool.output_fields.map(field => `${field.path}: ${field.type}`).join(', ')}</p> : null}
+                </details>)}
+              </div> : null}
+              {connection.mcp_article_mapping ? <p className="small">نگاشت ثبت‌شده: {connection.mcp_article_mapping.draft_tool} → {connection.mcp_article_mapping.publish_tool}؛ {connection.mcp_article_mapping.field_paths.length} فیلد ورودی؛ {connection.mcp_article_mapping.receipt_paths ? 'مسیر رسید ثبت شد' : 'مسیر رسید نامشخص'}؛ {connection.mcp_article_mapping.publish_inputs ? 'ورودی انتشار ثبت شد' : 'ورودی انتشار نامشخص'}؛ {connection.mcp_article_mapping.status_mapping ? 'پیگیری وضعیت ثبت شد' : 'پیگیری وضعیت نامشخص'}</p> : null}
+            </div>
+          ) : null}
           {connection.provider === 'zernio' ? (
             <ZernioAccountPicker connection={connection} onChanged={onChanged} />
           ) : null}
@@ -362,6 +539,7 @@ export default function ConnectionsPage() {
     base_url: '',
     protocol: 'studio-article-v1',
     client_id: '',
+    scope: '',
     inspect_path: '',
     draft_path: '',
     publish_path: '',
@@ -370,7 +548,8 @@ export default function ConnectionsPage() {
   const [form, setForm] = useState(emptyForm);
   const addingCms = adding?.manifest.provider_id === 'cms';
   const addingMcp = addingCms && form.protocol === 'content-article-mcp-v1';
-  const addingSignedContent = addingMcp || (addingCms && form.protocol === 'content-article-v2');
+  const addingGenericMcp = addingCms && form.protocol === 'mcp-generic-v1';
+  const addingSignedContent = addingMcp || addingGenericMcp || (addingCms && form.protocol === 'content-article-v2');
   const addingZernio = adding?.manifest.provider_id === 'zernio';
 
   const create = useMutation(async () => {
@@ -382,6 +561,7 @@ export default function ConnectionsPage() {
       config.protocol = form.protocol;
       if (addingSignedContent) {
         config.client_id = form.client_id.trim();
+        if (addingGenericMcp && form.scope.trim()) config.scope = form.scope.trim();
       } else {
         const paths = {
           inspect_path: form.inspect_path,
@@ -535,12 +715,13 @@ export default function ConnectionsPage() {
                     <option value="studio-article-v1">قرارداد قدیمی v1</option>
                     <option value="content-article-v2">Content API v2 — OAuth سرویس (مسیر موقت)</option>
                     <option value="content-article-mcp-v1">MCP مقاله — OAuth سرویس (آزمایشی)</option>
+                    <option value="mcp-generic-v1">سایت MCP تازه — کشف خواندنی ابزارها</option>
                   </select>
                 )}
               </Field>
               <Field
                 label="نشانی پایهٔ HTTPS API"
-                hint={addingMcp ? "فقط مبدأ HTTPS مجاز MCP؛ مسیر /mcp/service به‌صورت ثابت توسط سرور انتخاب می‌شود." : addingSignedContent ? "مبدأ HTTPS آزمایشی که اپراتور سرور مجاز کرده است." : "فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."}
+                hint={addingGenericMcp ? "آدرس کامل HTTPS منبع MCP سایت را وارد کنید، مانند https://example.com/mcp/service." : addingMcp ? "فقط مبدأ HTTPS مجاز MCP؛ مسیر /mcp/service به‌صورت ثابت توسط سرور انتخاب می‌شود." : addingSignedContent ? "مبدأ HTTPS آزمایشی که اپراتور سرور مجاز کرده است." : "فقط HTTPS عمومی. اگر API همان studio-article-v1 است مسیرها را خالی بگذارید."}
               >
                 {(props) => (
                   <input
@@ -557,7 +738,7 @@ export default function ConnectionsPage() {
               {addingSignedContent ? (
                 <>
                   <Banner tone="info">
-                    {addingMcp ? 'شناسه و راز سرویس اختصاصی MCP همین برند را وارد کنید؛ از کلید REST استفاده نکنید.' : 'شناسه و راز سرویس صادرشده برای همین برند را وارد کنید؛ رمز حساب مدیر سایت لازم نیست.'}
+                    {addingGenericMcp ? 'شناسه و راز OAuth حساب تولید محتوا را که سایت صادر کرده وارد کنید. این اتصال فعلاً فقط ابزارها را می‌خواند و انتشار نیازمند نگاشت و تأیید بعدی است.' : addingMcp ? 'شناسه و راز سرویس اختصاصی MCP همین برند را وارد کنید؛ از کلید REST استفاده نکنید.' : 'شناسه و راز سرویس صادرشده برای همین برند را وارد کنید؛ رمز حساب مدیر سایت لازم نیست.'}
                     انتشار فقط پس از تنظیم کلید امضا توسط اپراتور و تأیید انسانی همان نسخه مجاز است؛ آزمون سلامت گواه انتشار نیست.
                   </Banner>
                   <Field label="Client ID">
@@ -567,6 +748,10 @@ export default function ConnectionsPage() {
                         onChange={(event) => setForm((previous) => ({ ...previous, client_id: event.target.value }))} />
                     )}
                   </Field>
+                  {addingGenericMcp ? <Field label="OAuth Scope" optional hint="اگر سایت برای خواندن فهرست ابزارها scope مشخصی داده است، همان را وارد کنید.">
+                    {(props) => <input {...props} className="input input--ltr" dir="ltr" maxLength={200}
+                      value={form.scope} onChange={(event) => setForm((previous) => ({ ...previous, scope: event.target.value }))} />}
+                  </Field> : null}
                 </>
               ) : (
               <>

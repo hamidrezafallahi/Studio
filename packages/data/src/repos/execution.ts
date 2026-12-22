@@ -103,7 +103,8 @@ export async function findLiveIntent(
 ): Promise<IntentRow | null> {
   const result = await tx.query<IntentRow>(
     `SELECT ${INTENT_COLUMNS} FROM action_intents
-      WHERE content_id = $1 AND connection_id = $2 AND action_type = $3 AND state NOT IN ('denied', 'failed')`,
+      WHERE content_id = $1 AND connection_id = $2 AND action_type = $3
+        AND state NOT IN ('denied', 'failed') AND (action_type <> 'draft_write' OR state <> 'succeeded')`,
     [contentId, connectionId, actionType],
   );
   return result.rows[0] ?? null;

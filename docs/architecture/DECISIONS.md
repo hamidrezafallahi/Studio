@@ -132,3 +132,22 @@ Owner authorized implementation only, not acceptance/push/merge/deployment. Cand
 
 ### T04.3 Final Risk Acceptance / B (2026-12-12)
 Retained CI 48873476926 candidates unchanged. Added owner-operated private-registry publisher in scripts/registry (outside build context/registry and backup workflow path filters); offline-only contract CI. Requires separate owner-authenticated short-lived authorization pin, independently approved per-CVE risk files, exact archive/manifest verification, fresh strict-scope vulnerability and mandatory secret scans, official PostgreSQL 18 amd64 identity, private repository/license/exclusive writer confirmation, preserve-digests copy and remote tag+digest verification. No automatic publish, no credentials used, no new build requested, no approval activated. No real registry integration test; owner runner prerequisites and actual archives still need verification. See risk proposal and scripts/registry/README.md. T04.2H open; no T05 changes.
+# 2026-12-22 — کشف MCP برای سایت‌های تازه
+
+آدرس سایت و اعتبارنامه باید در خود استودیو ثبت شوند؛ دسترسی به سورس/SSH سایت پیش‌نیاز اتصال نیست. MCP ابزارها و schema را معرفی می‌کند، اما معنای «ساخت/انتشار مقاله» را استاندارد نمی‌کند. استودیو نگاشت پیشنهادی را از کشف محدود و خواندنی تهیه می‌کند و مدیر محتوا پیش از هر نوشتن تأیید می‌کند. جزئیات در [GENERIC-MCP-SITES.md](GENERIC-MCP-SITES.md). کانکتور اختصاصی موجود تا مهاجرت اتصال‌ها باقی می‌ماند.
+
+## 2026-12-22 — Generic MCP draft action separation
+
+A generic MCP draft receipt is not a publication receipt. The draft tool adapter is a separate guarded operation and must be bound to a distinct durable ActionIntent before live use. Generated article JSON excludes the system operation key; the worker inserts the stable intent key after revision/schema checks. Existing publication worker semantics must not record a draft as `published`. Generic write capability remains unavailable until this state flow and live acceptance exist.
+
+## 2026-12-22 — پیش‌نویس MCP قصد جدا دارد
+
+`draft_write` برای MCP عمومی ActionIntent جدا از `article_publish` دارد. تأیید انسانی به نسخه و نگاشت بسته است؛ worker نتیجهٔ آن را در همان قصد ثبت می‌کند و publication یا حالت published نمی‌سازد. نتیجهٔ نامعلوم به بررسی دستی می‌رود و ارسال دوبارهٔ خودکار ندارد. یک قصد موفق برای نسخهٔ قبلی مانع ساخت نسخهٔ تازه نیست (migration 0009)، اما ساخت تکراری همان نسخه روی همان اتصال رد می‌شود. قابلیت نوشتن بدون پذیرش زنده verified نمی‌شود.
+
+## 2026-12-22 — Generic MCP system fields and operation keys
+
+A site can declare constants and operational identifiers in its MCP input schema. Studio fills schema constants in generated draft JSON and binds content ID, revision, intent ID and content hash from trusted ActionIntent context at dispatch. An anchored literal idempotency prefix may be extracted from the discovered schema and included in the reviewed mapping binding; this avoids site-specific code for key patterns. An opaque output payload is insufficient evidence for a successful draft receipt until an explicit path and live runtime validation are reviewed. Generic writes remain disabled meanwhile.
+
+## 2026-12-22 — Opaque MCP draft receipt
+
+An opaque MCP output root may contain a draft identifier absent from the advertised output schema. The owner can review a bounded nested path only under that root. The selected path is included in the connection mapping binding, and runtime extraction requires a non-error 2xx response, matching resource when supplied, and a nonempty string or positive safe integer ID. This structural mapping does not verify the site's receipt semantics; live acceptance and capability enablement remain separate.

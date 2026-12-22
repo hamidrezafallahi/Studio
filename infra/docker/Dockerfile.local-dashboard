@@ -1,0 +1,7 @@
+# Host pnpm build provides only fresh Next output; retain Linux node_modules from base image.
+FROM studio-dashboard:t04-dev
+USER root
+COPY --chown=node:node standalone/apps/dashboard/.next/ /app/apps/dashboard/.next/
+COPY --chown=node:node standalone/apps/dashboard/server.js /app/apps/dashboard/server.js
+COPY --chown=node:node static/ /app/apps/dashboard/.next/static/
+USER node

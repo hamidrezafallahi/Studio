@@ -254,6 +254,10 @@ export interface ResolvedLocalMedia {
 
 export interface ConnectorPort {
   readonly manifest: ConnectorManifest;
+  /** Read-only MCP tool description; never grants a tool call. */
+  describeMcpTools?(ctx: ConnectorContext): Promise<readonly { name: string; description: string | null; input_schema: Record<string, unknown>; output_schema: Record<string, unknown> | null }[]>;
+  /** Separate draft write; a draft receipt never counts as a publication. */
+  createArticleDraft?(ctx: ConnectorContext, input: PublishInput): Promise<ConnectorResult>;
   /** Optional account discovery for adapters that expose selectable accounts. */
   listAccounts?(ctx: ConnectorContext): Promise<readonly DiscoveredAccount[]>;
   discoverCapabilities(ctx: ConnectorContext): Promise<DiscoveredCapability[]>;

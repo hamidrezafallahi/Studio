@@ -13,8 +13,11 @@ import type {
 import { StudioError } from '@studio/contracts';
 import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
 import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profile.ts';
+import { createGenericMcpSite, GENERIC_MCP_PROTOCOL } from './generic-site.ts';
 export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
 export { CONTENT_PROTOCOL } from './content-v2.ts';
+export { suggestArticleTools, articleInputFields, articleOutputFields, operationKeyPrefix, validPublishInputMapping, validStatusMapping, interpretStatusReceipt, suggestArticleFieldRole, renderMappedArticleDraft, prepareMappedDraftRequest, ARTICLE_FIELD_ROLES } from './generic-discovery.ts';
+export type { ArticleInputField, ArticleFieldRole } from './generic-discovery.ts';
 export { readMcpDeployment } from './deployment-destination.ts';
 export { createSdkContentMcpSession } from './mcp-sdk.ts';
 export { readArticleAuthority, articleOperationKey, signArticleApproval, articleApprovalMessage, articleReceiptHash, type ArticleAuthority } from './approval.ts';
@@ -429,10 +432,12 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
   const legacy = createLegacyCmsConnector(options);
   const v2 = createContentV2(cmsManifest, options);
   const mcp = createContentV2(cmsManifest, options, CONTENT_MCP_PROFILE);
+  const generic = createGenericMcpSite(cmsManifest, options);
   function select(ctx: ConnectorContext): ConnectorPort {
     const protocol = ctx.connection.config['protocol'];
     if (protocol === CONTENT_PROTOCOL) return v2;
     if (protocol === CONTENT_MCP_PROFILE) return mcp;
+    if (protocol === GENERIC_MCP_PROTOCOL) return generic;
     if (protocol === undefined || protocol === CMS_PROTOCOL) return legacy;
     throw new StudioError('VALIDATION_FAILED', { message_fa: 'نسخهٔ قرارداد CMS پشتیبانی نمی‌شود.' });
   }
@@ -448,7 +453,7 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
     },
     async discoverCapabilities(ctx) {
       const protocol = ctx.connection.config['protocol'];
-      if (protocol !== undefined && protocol !== CMS_PROTOCOL && protocol !== CONTENT_PROTOCOL && protocol !== CONTENT_MCP_PROFILE) {
+      if (protocol !== undefined && protocol !== CMS_PROTOCOL && protocol !== CONTENT_PROTOCOL && protocol !== CONTENT_MCP_PROFILE && protocol !== GENERIC_MCP_PROTOCOL) {
         return cmsManifest.capabilities.map(c => ({
           action: c.action, status: 'unsupported', reason_code: 'UNSUPPORTED_PROTOCOL',
           limits: {}, scopes: [], evidence_url: null, verified_at: null, expires_at: null,
@@ -457,6 +462,16 @@ export function createCmsConnector(options: CmsConnectorOptions = {}): Connector
       return select(ctx).discoverCapabilities(ctx);
     },
     prepareMedia: (ctx, input) => select(ctx).prepareMedia(ctx, input),
+    describeMcpTools: (ctx) => {
+      const port = select(ctx);
+      if (!port.describeMcpTools) throw new StudioError('UNSUPPORTED_CAPABILITY');
+      return port.describeMcpTools(ctx);
+    },
+    createArticleDraft: (ctx, input) => {
+      const port = select(ctx);
+      if (!port.createArticleDraft) throw new StudioError('UNSUPPORTED_CAPABILITY');
+      return port.createArticleDraft(ctx, input);
+    },
     publish: (ctx, input) => select(ctx).publish(ctx, input),
     getOperationStatus: (ctx, input) => select(ctx).getOperationStatus(ctx, input),
     fetchMetrics: (ctx, input) => select(ctx).fetchMetrics(ctx, input),

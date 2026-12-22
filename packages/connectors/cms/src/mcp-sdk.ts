@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport, type Tool } from '@modelcontextprotocol/client';
 import { CONTENT_MCP_PROFILE, MCP_TOOLS, mcpObject, type ContentMcpSessionFactory, type ContentMcpTool } from './mcp-profile.ts';
+import { inspectMcpTools } from './generic-discovery.ts';
 
 const PROTOCOL_VERSION = '2025-11-25';
 const REQUEST_TIMEOUT = 10000;
@@ -100,6 +101,7 @@ export const createSdkContentMcpSession: ContentMcpSessionFactory = async ({ res
   client.onerror = () => {};
   const requestOptions = { signal, timeout: REQUEST_TIMEOUT };
   let discovered = new Set<ContentMcpTool>();
+  let genericDiscovered = new Set<string>();
   let closed = false;
   try {
     await client.connect(transport, requestOptions);
@@ -110,6 +112,14 @@ export const createSdkContentMcpSession: ContentMcpSessionFactory = async ({ res
     throw error;
   }
   return {
+    async describeTools() {
+      if (closed) throw Error('MCP session closed');
+      const page = await client.listTools(undefined, requestOptions);
+      if (page.nextCursor) throw Error('MCP discovery pagination denied');
+      const tools = inspectMcpTools(page.tools);
+      genericDiscovered = new Set(tools.map(tool => tool.name));
+      return tools;
+    },
     async listTools() {
       if (closed) throw Error('MCP session closed');
       discovered = new Set();
@@ -127,9 +137,15 @@ export const createSdkContentMcpSession: ContentMcpSessionFactory = async ({ res
           (keys.length && !exactKeys(mcpObject(args['request']), keys))) throw Error('MCP argument policy denied');
       return client.callTool({ name, arguments: args }, { ...requestOptions, toolDefinition: localTool(name) });
     },
+    async callReviewedTool(name, args) {
+      if (closed || !genericDiscovered.has(name) || !/^[a-zA-Z0-9_.-]{1,128}$/.test(name))
+        throw Error('MCP generic tool policy denied');
+      return client.callTool({ name, arguments: args }, requestOptions);
+    },
     async close() {
       closed = true;
       discovered.clear();
+      genericDiscovered.clear();
       await client.close();
     },
   };

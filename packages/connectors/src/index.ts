@@ -11,6 +11,7 @@ import {
   type DiscoveredCapability,
   type ManifestCapability,
   type ProviderCatalogEntry,
+  type PublishInput,
 } from '@studio/contracts';
 
 /**
@@ -123,6 +124,10 @@ export function guardConnector(
     discoverCapabilities: (ctx) => port.discoverCapabilities(ctx),
     validateConnection: (ctx) => port.validateConnection(ctx),
     revoke: (ctx) => port.revoke(ctx),
+    ...(port.createArticleDraft ? { async createArticleDraft(ctx: ConnectorContext, input: PublishInput) {
+      await guard(ctx, 'draft_write');
+      return port.createArticleDraft!(ctx, input);
+    } } : {}),
     async prepareMedia(ctx, input) {
       await guard(ctx, input.action);
       return port.prepareMedia(ctx, input);

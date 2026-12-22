@@ -287,6 +287,18 @@ export function createContentV2(manifest: ConnectorManifest, options: CmsConnect
 
   return {
     manifest,
+    async describeMcpTools(ctx) {
+      const site = readConfig(ctx, options, profile);
+      if (!site.resource) return failValidation();
+      const access = await token(ctx, site);
+      const signal = ctx.signal ?? new AbortController().signal;
+      const session = await options.mcpSessionFactory!({ resource: site.resource,
+        fetch: resourceOnlyMcpFetch(site.resource, access, site.transport ?? transport, signal), signal });
+      try {
+        if (!session.describeTools) return failValidation();
+        return await session.describeTools();
+      } finally { await session.close().catch(() => undefined); }
+    },
     async validateConnection(ctx): Promise<ConnectionHealth> {
       const checked_at = ctx.now().toISOString();
       try {

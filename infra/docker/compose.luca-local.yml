@@ -1,0 +1,22 @@
+# Opt-in Docker Desktop pilot for the Luca MCP connection.
+# Use together with compose.yml. Connection bindings are supplied through
+# gitignored .env after the owner creates the connection in the dashboard.
+services:
+  api:
+    environment:
+      NO_PROXY: localhost,127.0.0.1,postgres,api,telegram-egress,lucaloupe.ir
+      STUDIO_CONTENT_MCP_ORIGINS: https://lucaloupe.ir
+      STUDIO_CONTENT_MCP_DESTINATIONS: ${STUDIO_CONTENT_MCP_DESTINATIONS:-{}}
+      STUDIO_CONTENT_APPROVAL_AUTHORITIES: ${STUDIO_CONTENT_APPROVAL_AUTHORITIES:-{}}
+    networks: [egress]
+  worker:
+    environment:
+      NO_PROXY: localhost,127.0.0.1,postgres,api,telegram-egress,lucaloupe.ir
+      STUDIO_CONTENT_MCP_ORIGINS: https://lucaloupe.ir
+      STUDIO_CONTENT_MCP_DESTINATIONS: ${STUDIO_CONTENT_MCP_DESTINATIONS:-{}}
+      STUDIO_CONTENT_APPROVAL_AUTHORITIES: ${STUDIO_CONTENT_APPROVAL_AUTHORITIES:-{}}
+    volumes:
+      - luca_approval:/run/secrets:ro
+    networks: [egress]
+volumes:
+  luca_approval:

@@ -1,0 +1,11 @@
+# Local Docker Desktop overlay built from already present images when Docker Hub is unavailable.
+# Use with compose.yml and compose.luca-local.yml; never push these derived images.
+services:
+  migrate:
+    image: studio-runtime:t04-local
+  api:
+    image: studio-runtime:t04-local
+  worker:
+    image: studio-runtime:t04-local
+  dashboard:
+    image: studio-dashboard:t04-local2
