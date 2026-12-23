@@ -220,6 +220,28 @@ M4.4b (HTTPS staging + token در فرم) مسدود خارجی می‌ماند 
 
 _(جدیدترین ورودی در **بالای** این بخش اضافه شود.)_
 
+### 2026-12-23 — Grok 4.7 / Cursor — سقف طول فیلد مقاله در انتشار MCP
+
+- **هدف برش:** خطای گمراه‌کنندهٔ JSON هنگام انتشار مقالهٔ لوکا روشن شود. انتشار از چت انجام نشود.
+- **فایل‌های اصلی:** `packages/connectors/cms/src/content-v2.ts`، `packages/orchestration/src/execution.ts`، `apps/dashboard/src/lib/article-json.ts`، `apps/dashboard/src/components/publishing.tsx`، `apps/dashboard/src/app/(app)/b/[brandId]/studio/[contentId]/page.tsx`
+- **فرمان‌های آزمون:** typecheck داشبورد و ریشه بدون خطا؛ `content-v2.test.ts` ۸ از ۸؛ `website-article-create.test.ts` ۱ از ۱. صفر skip. محیط mock.
+- **محیط:** Windows 11، Node 26.12.1، PostgreSQL محلی Docker برای خواندن نسخهٔ جاری مقاله
+- **نتیجه:** partial تا اقدام مالک روی متن مقاله
+- **شواهد:** نسخهٔ ۳ مقاله JSON است؛ `translations.en.meta_description` طول ۱۶۷ دارد و سقف ۱۶۰ است. trace `31eaf76b-04c4-4dc6-91d4-fffa11c7466a`
+- **مانع‌ها:** مالک باید توضیح متای انگلیسی را حداکثر ۱۶۰ نویسه کند و نسخهٔ تازه ذخیره کند
+- **برش پیشنهادی بعدی:** پس از ذخیره، مالک دوباره درخواست انتشار بزند و در تأییدها همان نسخه را تأیید کند. از این چت منتشر نشود.
+
+### 2026-12-23 — Grok 4.7 / Cursor — مقالهٔ سایت لوکا و پیام انتشار MCP
+
+- **هدف برش:** خطای «ورودی نامعتبر است» هنگام انتشار استوری سایت روی اتصال MCP لوکا روشن شود و مالک بتواند روی برند لوکا مقالهٔ سایت بسازد. انتشار از چت انجام نشود.
+- **فایل‌های اصلی:** `packages/orchestration/src/execution.ts`، `planning.ts`، `runs.ts`، `packages/connectors/cms/src/content-v2.ts`، `packages/contracts/src/api.ts`، `apps/dashboard/src/components/publishing.tsx`، `apps/dashboard/src/app/(app)/b/[brandId]/studio/page.tsx`، `tests/acceptance/website-article-create.test.ts`
+- **فرمان‌های آزمون:** `pnpm typecheck` و `pnpm contracts:check` بدون خطا؛ `packages/connectors/cms/src/content-v2.test.ts` ۸ از ۸؛ `tests/acceptance/website-article-create.test.ts` ۱ از ۱؛ `generic-mcp-draft-intent.test.ts` ۱ از ۱؛ `t05-signed-content.test.ts` ۳ از ۳. صفر skip. محیط mock؛ گواه انتشار زنده نیست.
+- **محیط:** Windows 11، Node 26.12.1، PostgreSQL آزمون، CMS ساختگی
+- **نتیجه:** partial؛ تصویر Docker بازسازی شد و API/dashboard سالم‌اند. ورود مالک در مرورگر این نشست ممکن نشد. اقدام بعدی با مالک در داشبورد است.
+- **شواهد:** لاگ API برای trace `f4bb19fa-002f-4e89-8670-03402881b130`؛ محتوای لوکا `website`+`story` با QA هشدار
+- **مانع‌ها:** الگوی هفتهٔ لوکا مقاله ندارد؛ فیلدهای specs/images/stock_price/warranty/contact هنوز خالی‌اند. رمز root که قبلاً در چت آمده باید عوض شود.
+- **برش پیشنهادی بعدی:** مالک در استودیو «ساخت مقاله سایت» را بزند، جای خالی را با اطلاعات واقعی پر کند، سپس درخواست انتشار را خودش ثبت و تأیید کند. از این چت منتشر نشود.
+
 ### 2026-12-21 — Grok 4.7 / Cursor — Docker `.env`، egress تلگرام، جفت‌سازی زندهٔ مالک
 
 - **هدف برش:** استودیو روی Docker Desktop مالک با secret در `.env` ریشه اجرا شود؛ ذخیرهٔ توکن تلگرام دیگر به‌خاطر شبکهٔ internal شکست نخورد؛ جفت‌سازی زنده و `/brands` روی همان نصب ثبت شود. M4 و T05.2C.3 passed اعلام نمی‌شوند.

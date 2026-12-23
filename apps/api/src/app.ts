@@ -329,6 +329,7 @@ export async function buildApp(options: ApiOptions): Promise<FastifyInstance> {
     getAsset: (ctx) => studio.assets.get(ctx.brand(), ctx.params.asset_id),
     createContentRevision: (ctx) =>
       studio.planning.createRevision(ctx.brand(), ctx.params.content_id, ctx.body),
+    createWebsiteArticle: (ctx) => studio.planning.createWebsiteArticle(ctx.brand(), ctx.body),
     createRun: (ctx) => studio.runs.create(ctx.brand(), ctx.body),
     listRuns: async (ctx) => ({ items: await studio.runs.list(ctx.brand()) }),
     getRun: (ctx) => studio.runs.get(ctx.brand(), ctx.params.run_id),

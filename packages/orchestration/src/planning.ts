@@ -1,10 +1,12 @@
 import { editorQa, toRequest } from '@studio/agents';
+import { renderSignedArticleDraft, signedArticleSlug } from '@studio/connector-cms';
 import {
   StudioError,
   type ContentItemDetail,
   type ContentItemSummary,
   type ContentState,
   type CreateContentRevisionBody,
+  type CreateWebsiteArticleBody,
   type Plan,
   type ScheduleEntry,
   type UpdateScheduleEntryBody,
@@ -12,12 +14,14 @@ import {
 import { assetRepo, contentRepo, planRepo, type Tx } from '@studio/data';
 import {
   CONTENT_EDITABLE_STATES,
+  assessReadiness,
   assertTransition,
   contentMachine,
   faDate,
   hashContentRevision,
   localToUtc,
   normalizePersian,
+  ownerInputMarker,
   todayIn,
   weekStartOf,
   weekdayOf,
@@ -215,6 +219,134 @@ export function createPlanningService(deps: StudioDeps, brands: BrandService, ho
           },
         });
         return contentDetail(tx, contentId);
+      });
+    },
+
+    /**
+     * مقالهٔ سایت مستقل از برنامهٔ هفته. اگر مقالهٔ باز همین برند باشد همان برمی‌گردد.
+     * متن اولیه فقط فیلدهای پرشدهٔ برند را می‌آورد و برای فیلد خالی علامت 〔…〕 می‌گذارد.
+     */
+    async createWebsiteArticle(call: BrandCall, body: CreateWebsiteArticleBody): Promise<ContentItemDetail> {
+      return deps.db.tenant({ workspaceId: call.workspace_id, brandId: call.brand_id }, async (tx) => {
+        const brand = await brands.load(tx, call.brand_id);
+        const readiness = assessReadiness(brand.profile, brand.pack);
+        if (!readiness.draft_ready) {
+          throw new StudioError('BRAND_NOT_READY', {
+            message_fa: 'اطلاعات ضروری برند برای ساخت مقاله کامل نیست.',
+            details: readiness.missing_for_draft.map((item) => ({ path: 'brand', message: item })),
+          });
+        }
+        const open = (await contentRepo.listContentItems(tx, call.brand_id)).find((item) =>
+          item.channel === 'website' && item.format === 'article' && !['published', 'cancelled'].includes(item.state),
+        );
+        if (open) return contentDetail(tx, open.id);
+
+        const requested = body.pillar
+          ? brand.pack.content_pillars.find((pillar) => pillar.id === body.pillar)
+          : brand.pack.content_pillars.find((pillar) => pillar.formats.includes('article'));
+        if (!requested || !requested.formats.includes('article')) {
+          throw new StudioError('VALIDATION_FAILED', {
+            message_fa: 'این بستهٔ صنعت ستونی با قالب مقاله ندارد.',
+          });
+        }
+
+        const offer = brand.profile.offers[0]?.title ?? brand.profile.identity.name;
+        const angle = (requested.angles_fa[0] ?? requested.title_fa).replaceAll('{offer}', offer);
+        const title = (body.title_fa?.trim() || angle).slice(0, 200);
+        const fieldLines = brand.pack.required_fields.map((field) => {
+          const value = (brand.profile.pack_fields[field.key] ?? '').trim();
+          return `${field.label_fa}: ${value || ownerInputMarker(field.label_fa)}`;
+        });
+        const catalog = brand.profile.identity.website_url?.trim() || brand.profile.pack_fields['catalog']?.trim();
+        const bodyText = [
+          title,
+          '',
+          brand.profile.identity.description?.trim() || ownerInputMarker('توضیح برند'),
+          '',
+          ...fieldLines,
+          catalog ? `نشانی سایت: ${catalog}` : ownerInputMarker('نشانی سایت'),
+        ].join('\n');
+
+        const item = await contentRepo.insertContentItem(tx, {
+          workspace_id: call.workspace_id,
+          brand_id: call.brand_id,
+          schedule_entry_id: null,
+          channel: 'website',
+          format: 'article',
+          pillar: requested.id,
+          title_fa: title,
+          state: 'brief',
+          is_sample: brand.row.is_sample,
+          scheduled_at_utc: null,
+          created_by: call.actor.id,
+        });
+        const text = renderSignedArticleDraft({ title, text: bodyText, slug: signedArticleSlug(item.id) });
+        const cta = brand.profile.channels.website?.goal_fa?.trim() || brand.pack.cta_types[0]?.label_fa || 'مشاهدهٔ سایت';
+        await contentRepo.insertBrief(tx, {
+          workspace_id: call.workspace_id,
+          brand_id: call.brand_id,
+          content_id: item.id,
+          brief: {
+            goal: requested.description_fa,
+            audience: brand.profile.audience.summary,
+            pillar: requested.id,
+            channel: 'website',
+            format: 'article',
+            source_ids: requested.source_fields,
+            cta: cta.slice(0, 300),
+            due_at: deps.now().toISOString(),
+          },
+        });
+        const qa = await deps.models.session().generate(
+          toRequest(editorQa, {
+            text,
+            format: 'article',
+            cta_fa: cta.slice(0, 300),
+            profile: brand.profile,
+            pack: brand.pack,
+            is_sample: brand.row.is_sample,
+            checked_at: deps.now().toISOString(),
+          }),
+        );
+        const finalState: ContentState = qa.output.qa_result.status === 'fail' ? 'needs_revision' : 'ready_for_review';
+        const path = ['brief', 'researching', 'drafting', 'validating', finalState] as const;
+        for (let index = 1; index < path.length; index += 1) {
+          assertTransition(contentMachine, path[index - 1] as (typeof path)[number], path[index] as (typeof path)[number]);
+        }
+        const sourceRefs = [{
+          source_id: 'brand-profile',
+          kind: 'brand_profile' as const,
+          label: 'فیلدهای ثبت‌شدهٔ برند',
+          checked_at: deps.now().toISOString(),
+        }];
+        await contentRepo.insertRevision(tx, {
+          workspace_id: call.workspace_id,
+          brand_id: call.brand_id,
+          content_id: item.id,
+          revision: 1,
+          text,
+          source_refs: sourceRefs,
+          claims: qa.output.claims,
+          qa_result: qa.output.qa_result,
+          hash: hashContentRevision({ text, asset_ids: [], source_refs: sourceRefs, claims: qa.output.claims }),
+          generator: { kind: 'template', provider: 'studio', role: null, prompt_version: null },
+          note: 'مقالهٔ سایت از فیلدهای واقعی برند ساخته شد؛ جای خالی را مالک کامل می‌کند.',
+          created_by: call.actor.id,
+        });
+        const updated = await contentRepo.updateContentState(tx, item.id, item.version, {
+          state: finalState,
+          current_revision: 1,
+          qa_status: qa.output.qa_result.status,
+        });
+        if (!updated) throw new StudioError('STALE_REVISION');
+        await audit(tx, call, {
+          action: 'content.website_article.create',
+          target_type: 'content',
+          target_id: item.id,
+          outcome: 'succeeded',
+          metadata: { pillar: requested.id, state: finalState, qa_status: qa.output.qa_result.status, signed_json: true },
+        });
+        return contentDetail(tx, item.id);
       });
     },
   };

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUsable } from '@studio/connectors';
-import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, readMcpDeployment, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash } from '@studio/connector-cms';
+import { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, readMcpDeployment, isSignedContentProtocol, readArticleAuthority, articleOperationKey, signArticleApproval, articleReceiptHash, signedArticleTextIssue } from '@studio/connector-cms';
 import {
   ACTION_STATE_LABEL_FA,
   ERROR_HTTP,
@@ -557,8 +557,18 @@ export function createExecutionService(
         ? (connection.config['mcp_article_mapping'] as Record<string, unknown>)['schema_hash'] : null;
       const binding = v2 ? destinationBinding(connection)
         : genericMcp && current.mappingHash === genericSchemaHash ? genericMcpBinding(connection) : null;
-      if ((v2 || genericMcp) && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample))
-        throw new StudioError('VALIDATION_FAILED');
+      if ((v2 || genericMcp) && (item.channel !== 'website' || item.format !== 'article' || item.is_sample || connection.is_sample || brand.row.is_sample)) {
+        throw new StudioError('VALIDATION_FAILED', {
+          message_fa: item.channel !== 'website' || item.format !== 'article'
+            ? 'این اتصال سایت فقط مقالهٔ وب را منتشر می‌کند. استوری، پست یا ریلز را نمی‌توان روی آن فرستاد.'
+            : 'انتشار مقاله روی این اتصال برای محتوای نمونه مجاز نیست.',
+          details: [{ path: 'content_id', message: `${item.channel}/${item.format}` }],
+        });
+      }
+      const articleIssue = v2 ? signedArticleTextIssue(current.text) : null;
+      if (articleIssue) {
+        throw new StudioError('VALIDATION_FAILED', { message_fa: articleIssue });
+      }
 
       let state: ActionState;
       let reason: string;

@@ -120,24 +120,101 @@ function locale(value: unknown): Row {
   return row;
 }
 
+const ARTICLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FIELD_LABEL_FA: Record<keyof typeof fields, string> = {
+  title: 'عنوان', intro: 'مقدمه', body: 'متن', conclusion: 'جمع‌بندی', excerpt: 'خلاصه',
+  meta_description: 'توضیح متا', meta_keywords: 'کلیدواژهٔ متا',
+};
+
+function localeIssue(value: unknown, localeName: 'fa' | 'en'): string | null {
+  const row = object(value);
+  if (!row || !strictKeys(row, Object.keys(fields)))
+    return `نسخهٔ ${localeName} باید دقیقاً فیلدهای title، intro، body، conclusion، excerpt، meta_description و meta_keywords را داشته باشد.`;
+  for (const [name, max] of Object.entries(fields) as [keyof typeof fields, number][]) {
+    const v = row[name];
+    if (typeof v !== 'string') return `فیلد ${FIELD_LABEL_FA[name]} در نسخهٔ ${localeName} باید متن باشد.`;
+    if (v.length > max)
+      return `فیلد ${FIELD_LABEL_FA[name]} در نسخهٔ ${localeName} برابر ${v.length} نویسه است؛ سقف انتشار ${max} نویسه است.`;
+  }
+  if (!String(row['title']).trim() || !String(row['body']).trim())
+    return `عنوان و متن نسخهٔ ${localeName} نباید خالی باشند.`;
+  return null;
+}
+
+/** Specific Persian reason when signed article JSON is not publishable; null means ready. */
+export function signedArticleTextIssue(text: string): string | null {
+  if (text.length > 256000) return 'متن مقاله بیش از حد بلند است.';
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch {
+    return 'انتشار مقاله روی این اتصال به JSON ساخت‌یافته با slug و translations.fa/en نیاز دارد. متن قالبی کافی نیست.';
+  }
+  const row = object(parsed);
+  if (!row || !strictKeys(row, ['slug','translations']) || typeof row['slug'] !== 'string' ||
+      row['slug'].length > 200 || !ARTICLE_SLUG.test(row['slug']))
+    return 'slug مقاله باید فقط حروف کوچک انگلیسی، عدد و خط تیره باشد.';
+  const translations = object(row['translations']);
+  if (!translations || !strictKeys(translations, ['fa','en']) || !Object.hasOwn(translations, 'fa') || !Object.hasOwn(translations, 'en'))
+    return 'translations باید دقیقاً fa و en داشته باشد؛ en می‌تواند null باشد.';
+  const faIssue = localeIssue(translations['fa'], 'fa');
+  if (faIssue) return faIssue;
+  if (translations['en'] == null) return null;
+  return localeIssue(translations['en'], 'en');
+}
+
+/** Signed CMS/MCP article text: JSON with slug and translations.fa/en. Template markdown is not enough. */
+export function parseSignedArticleText(text: string): { slug: string; translations: { fa: Row; en: Row | null } } {
+  if (signedArticleTextIssue(text)) return failValidation();
+  const row = JSON.parse(text) as { slug: string; translations: { fa: unknown; en: unknown } };
+  return {
+    slug: row.slug,
+    translations: { fa: locale(row.translations.fa), en: row.translations.en == null ? null : locale(row.translations.en) },
+  };
+}
+
+export function signedArticleTextReady(text: string): boolean {
+  return signedArticleTextIssue(text) === null;
+}
+
+export function signedArticleSlug(id: string): string {
+  const compact = id.replace(/-/g, '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
+  return 'studio-' + (compact || 'article');
+}
+
+/** Wrap generated or owner markdown into the signed article JSON. Already-valid JSON is left unchanged. */
+export function renderSignedArticleDraft(source: { title: string; text: string; slug: string }): string {
+  if (signedArticleTextReady(source.text)) return source.text;
+  const title = source.title.trim().slice(0, 200) || 'مقاله';
+  const body = source.text.trim().slice(0, 60000) || title;
+  const slug = ARTICLE_SLUG.test(source.slug) && source.slug.length <= 200 ? source.slug : signedArticleSlug(source.slug);
+  return JSON.stringify({
+    slug,
+    translations: {
+      fa: {
+        title,
+        intro: '',
+        body,
+        conclusion: '',
+        excerpt: title.slice(0, 160),
+        meta_description: title.slice(0, 160),
+        meta_keywords: '',
+      },
+      en: null,
+    },
+  }, null, 2);
+}
+
 function draftBody(input: PublishInput): Row {
-  if (input.content.text.length > 256000 || !identifier(input.content.content_id) ||
+  if (!identifier(input.content.content_id) ||
       !identifier(input.intent_id) || !hash(input.content.hash) ||
       !Number.isSafeInteger(input.content.revision) || input.content.revision < 1 ||
       input.content.media.length || input.prepared_media?.length || input.expected_media_count)
     return failValidation();
-  let parsed: unknown;
-  try { parsed = JSON.parse(input.content.text); } catch { return failValidation(); }
-  const row = object(parsed);
-  if (!row || !strictKeys(row, ['slug','translations']) || typeof row['slug'] !== 'string' ||
-      row['slug'].length > 200 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row['slug'])) return failValidation();
-  const translations = object(row['translations']);
-  if (!translations || !strictKeys(translations, ['fa','en'])) return failValidation();
+  const parsed = parseSignedArticleText(input.content.text);
   return {
-    protocol: CONTENT_PROTOCOL, status: 'draft', slug: row['slug'],
+    protocol: CONTENT_PROTOCOL, status: 'draft', slug: parsed.slug,
     content_id: input.content.content_id, revision: input.content.revision,
     intent_id: input.intent_id, content_hash: input.content.hash,
-    translations: { fa: locale(translations['fa']), en: translations['en'] == null ? null : locale(translations['en']) },
+    translations: parsed.translations,
   };
 }
 

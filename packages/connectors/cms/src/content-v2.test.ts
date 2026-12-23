@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ConnectorContext, PublishInput } from '@studio/contracts';
 import { ConnectorResult } from '@studio/contracts';
 import { guardConnector } from '@studio/connectors';
-import { CONTENT_PROTOCOL, createCmsConnector, type CmsFetch } from './index.ts';
+import { CONTENT_PROTOCOL, createCmsConnector, renderSignedArticleDraft, signedArticleSlug, signedArticleTextIssue, signedArticleTextReady, type CmsFetch } from './index.ts';
 import { isPublicV4 } from './v2-transport.ts';
 
 const ORIGIN = 'https://content.example.invalid';
@@ -140,6 +140,16 @@ describe('content-article-v2 (mock only)', () => {
       assert.equal(calls.filter(c => c === 'POST /api/content/v2/articles').length, 1);
       assert.equal((await port.getOperationStatus(context, { action: 'draft_write', idempotency_key: payload.idempotency_key })).status, 'succeeded');
     }
+  });
+  it('accepts only signed article JSON and wraps template markdown', () => {
+    const wrapped = renderSignedArticleDraft({ title: 'عنوان', text: 'عنوان: متن قالبی', slug: signedArticleSlug('01a2a1e2-a411-72aa-ae92-b8249a013fa2') });
+    assert.equal(signedArticleTextReady('عنوان: متن قالبی'), false);
+    assert.equal(signedArticleTextReady(wrapped), true);
+    assert.equal(JSON.parse(wrapped).slug.startsWith('studio-'), true);
+    assert.equal(renderSignedArticleDraft({ title: 'عنوان', text: wrapped, slug: 'ignored' }), wrapped);
+    const over = JSON.parse(wrapped) as { translations: { fa: { meta_description: string }; en: null } };
+    over.translations.fa.meta_description = 'ا'.repeat(161);
+    assert.match(signedArticleTextIssue(JSON.stringify(over)) ?? '', /توضیح متا.*۱۶۱|توضیح متا.*161/);
   });
   it('rejects non-public IP destinations for the actual socket lookup', () => {
     for (const address of ['127.0.0.1','10.0.0.1','169.254.169.254','100.64.0.1','192.168.1.1','192.0.2.1','::1','::ffff:127.0.0.1'])

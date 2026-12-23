@@ -447,6 +447,15 @@ export const CreateContentRevisionBody = z
   .meta({ id: 'CreateContentRevisionBody' });
 export type CreateContentRevisionBody = z.infer<typeof CreateContentRevisionBody>;
 
+/** ساخت مقالهٔ سایت برای برند جاری؛ مستقل از برنامهٔ هفته. متن اولیه فقط از فیلدهای واقعی برند است. */
+export const CreateWebsiteArticleBody = z
+  .strictObject({
+    title_fa: z.string().min(1).max(200).optional(),
+    pillar: Slug.optional(),
+  })
+  .meta({ id: 'CreateWebsiteArticleBody' });
+export type CreateWebsiteArticleBody = z.infer<typeof CreateWebsiteArticleBody>;
+
 /* ─────────────────────────────────── دارایی ─────────────────────────────────── */
 
 export const AssetKind = z.enum(['image', 'video', 'audio', 'font', 'logo', 'subtitle']);
@@ -1352,6 +1361,20 @@ export const routes = {
     response: ContentItemDetail,
     success_status: 201,
     errors: [...WRITE_ERRORS, 'STALE_REVISION', 'INVALID_TRANSITION', 'CROSS_BRAND_REFERENCE'],
+  }),
+  createWebsiteArticle: route({
+    id: 'createWebsiteArticle',
+    method: 'POST',
+    path: `${BRAND}/website-articles`,
+    tag: 'content',
+    summary_fa: 'ساخت مقالهٔ سایت برای برند جاری، حتی اگر برنامهٔ هفته مقاله نداشته باشد',
+    scope: 'brand',
+    min_role: 'editor',
+    params: BrandParams,
+    body: CreateWebsiteArticleBody,
+    response: ContentItemDetail,
+    success_status: 201,
+    errors: [...WRITE_ERRORS, 'BRAND_NOT_READY'],
   }),
   createRun: route({
     id: 'createRun',

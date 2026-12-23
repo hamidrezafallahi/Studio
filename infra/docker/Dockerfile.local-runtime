@@ -9,6 +9,7 @@ COPY --chown=node:node packages/data/migrations/0009_generic_mcp_draft_intent.sq
 COPY --chown=node:node packages/orchestration/src/connections.ts /app/packages/orchestration/src/connections.ts
 COPY --chown=node:node packages/orchestration/src/runs.ts /app/packages/orchestration/src/runs.ts
 COPY --chown=node:node packages/orchestration/src/execution.ts /app/packages/orchestration/src/execution.ts
+COPY --chown=node:node packages/orchestration/src/planning.ts /app/packages/orchestration/src/planning.ts
 COPY --chown=node:node apps/api/src/app.ts /app/apps/api/src/app.ts
 COPY --chown=node:node infra/docker/scripts/pilot-clone-mcp.ts /app/infra/docker/scripts/pilot-clone-mcp.ts
 COPY --chown=node:node infra/docker/scripts/local-pilot-entrypoint.mjs /app/infra/docker/scripts/local-pilot-entrypoint.mjs

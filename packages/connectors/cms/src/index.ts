@@ -15,7 +15,7 @@ import { CONTENT_PROTOCOL, createContentV2 } from './content-v2.ts';
 import { CONTENT_MCP_PROFILE, type ContentMcpSessionFactory } from './mcp-profile.ts';
 import { createGenericMcpSite, GENERIC_MCP_PROTOCOL } from './generic-site.ts';
 export { CONTENT_MCP_PROFILE, MCP_RESOURCE_PATH, articleSiteRoutes, isSignedContentProtocol, type ContentMcpSessionFactory } from './mcp-profile.ts';
-export { CONTENT_PROTOCOL } from './content-v2.ts';
+export { CONTENT_PROTOCOL, parseSignedArticleText, signedArticleTextReady, signedArticleTextIssue, signedArticleSlug, renderSignedArticleDraft } from './content-v2.ts';
 export { suggestArticleTools, articleInputFields, articleOutputFields, operationKeyPrefix, validPublishInputMapping, validStatusMapping, interpretStatusReceipt, suggestArticleFieldRole, renderMappedArticleDraft, prepareMappedDraftRequest, ARTICLE_FIELD_ROLES } from './generic-discovery.ts';
 export type { ArticleInputField, ArticleFieldRole } from './generic-discovery.ts';
 export { readMcpDeployment } from './deployment-destination.ts';

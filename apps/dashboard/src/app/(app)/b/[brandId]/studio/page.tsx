@@ -7,13 +7,14 @@ import {
   type ContentState,
 } from '@studio/contracts';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { RunLauncher } from '@/components/runs.tsx';
-import { Badge, ContentStateBadge, EmptyState, PageHeader, QueryView, SampleBadge } from '@/components/ui.tsx';
+import { Badge, Button, ContentStateBadge, EmptyState, ErrorNote, PageHeader, QueryView, SampleBadge } from '@/components/ui.tsx';
 import { api } from '@/lib/api.ts';
 import { useBrand } from '@/lib/brand.ts';
 import { formatDateTime } from '@/lib/format.ts';
-import { useQuery } from '@/lib/hooks.ts';
+import { useMutation, useQuery } from '@/lib/hooks.ts';
 
 const FILTERS: readonly (ContentState | 'all')[] = ['all', 'needs_revision', 'ready_for_review'];
 const QA_FA = { pass: 'بدون ایراد', pass_with_warnings: 'با هشدار', fail: 'ایراد دارد', not_run: 'بررسی نشده' } as const;
@@ -25,6 +26,12 @@ export default function StudioPage() {
     api('listContent', { params, query: filter === 'all' ? {} : { state: filter } }),
   );
   const timezone = summary?.timezone ?? 'Asia/Tehran';
+  const router = useRouter();
+  const createArticle = useMutation(async () => {
+    const created = await api('createWebsiteArticle', { params, body: {} });
+    content.reload();
+    router.push(`/b/${brandId}/studio/${created.item.id}`);
+  });
 
   return (
     <>
@@ -33,10 +40,17 @@ export default function StudioPage() {
         description="هر محتوا نسخه‌های immutable دارد: ویرایش، نسخهٔ تازه با بازبینی خودکار دوباره می‌سازد و نسخهٔ قبلی دست‌نخورده می‌ماند."
         actions={
           <>
+            <Button
+              variant="primary"
+              pending={createArticle.pending}
+              disabledReason={summary && !summary.readiness.draft_ready ? 'ابتدا اطلاعات ضروری برند را کامل کنید.' : undefined}
+              onClick={() => void createArticle.run()}
+            >
+              ساخت مقاله سایت
+            </Button>
             <RunLauncher
               intent="generate_drafts"
               params={params}
-              variant="primary"
               disabledReason={summary && !summary.readiness.draft_ready ? 'ابتدا اطلاعات ضروری برند را کامل کنید.' : undefined}
               onFinished={content.reload}
             />
@@ -44,6 +58,7 @@ export default function StudioPage() {
           </>
         }
       />
+      <ErrorNote error={createArticle.error} />
       <div className="row" role="group" aria-label="فیلتر وضعیت">
         {FILTERS.map((item) => (
           <button
@@ -63,7 +78,7 @@ export default function StudioPage() {
             <div className="card">
               <EmptyState title={filter === 'all' ? 'هنوز محتوایی ساخته نشده است' : 'محتوایی با این وضعیت نیست'}>
                 {filter === 'all'
-                  ? 'ابتدا برنامهٔ هفته را بسازید و سپس «تولید پیش‌نویس» را اجرا کنید.'
+                  ? 'برای مقالهٔ سایت «ساخت مقاله سایت» را بزنید. برای بقیهٔ قالب‌ها ابتدا برنامهٔ هفته را بسازید و سپس «تولید پیش‌نویس» را اجرا کنید.'
                   : 'فیلتر دیگری را انتخاب کنید.'}
               </EmptyState>
             </div>

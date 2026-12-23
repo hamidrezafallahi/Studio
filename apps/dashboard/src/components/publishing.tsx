@@ -1,10 +1,11 @@
 'use client';
 
-import { ACTION_STATE_LABEL_FA, type ActionState, type ContentItemDetail, type IntentView } from '@studio/contracts';
+import { ACTION_STATE_LABEL_FA, FORMAT_LABEL_FA, type ActionState, type ContentItemDetail, type IntentView } from '@studio/contracts';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Badge, Banner, Button, ErrorNote, Field } from '@/components/ui.tsx';
 import { api, newIdempotencyKey } from '@/lib/api.ts';
+import { signedArticleJsonIssue } from '@/lib/article-json.ts';
 import { useBrand } from '@/lib/brand.ts';
 import { useMutation, useQuery } from '@/lib/hooks.ts';
 
@@ -27,6 +28,8 @@ export function IntentStateBadge({ state }: { state: ActionState }) {
 }
 
 const PUBLISHABLE_STATES = new Set(['ready_for_review', 'approved', 'scheduled', 'failed']);
+const SIGNED_SITE_PROTOCOLS = new Set(['content-article-v2', 'content-article-mcp-v1', 'mcp-generic-v1']);
+const SIGNED_JSON_PROTOCOLS = new Set(['content-article-v2', 'content-article-mcp-v1']);
 
 /**
  * درخواست انتشار یک محتوا. هر بار باز شدن پنل یک کلید یکتایی دارد؛ دوبار کلیک همان قصد را برمی‌گرداند.
@@ -45,6 +48,13 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
 
   const usable = (connections.data?.items ?? []).filter((item) => item.status !== 'revoked');
   const selected = connectionId || usable[0]?.id || '';
+  const selectedConnection = usable.find((item) => item.id === selected);
+  const signedSite = Boolean(selectedConnection?.protocol && SIGNED_SITE_PROTOCOLS.has(selectedConnection.protocol));
+  const websiteArticle = detail.item.channel === 'website' && detail.item.format === 'article';
+  const currentText = detail.revisions[0]?.text ?? '';
+  const articleIssue = selectedConnection?.protocol && SIGNED_JSON_PROTOCOLS.has(selectedConnection.protocol)
+    ? signedArticleJsonIssue(currentText)
+    : null;
   const publishable = PUBLISHABLE_STATES.has(detail.item.state) && detail.item.qa_status !== 'fail';
 
   const request = useMutation(async () => {
@@ -98,6 +108,11 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
         </Banner>
       ) : null}
       {draftCreated ? <Banner tone="info">قصد ساخت پیش‌نویس در سایت ثبت شد: <IntentStateBadge state={draftCreated.state} /> — تأیید لازم است.</Banner> : null}
+      {signedSite && !websiteArticle ? (
+        <Banner tone="warn">
+          اتصال سایت فقط مقالهٔ وب را منتشر می‌کند. این محتوا {FORMAT_LABEL_FA[detail.item.format]} است و روی این اتصال فرستاده نمی‌شود.
+        </Banner>
+      ) : null}
       <div className="row">
         <Button
           variant="primary"
@@ -109,7 +124,9 @@ export function PublishPanel({ detail }: { detail: ContentItemDetail }) {
                 ? 'فقط محتوای آمادهٔ بازبینی با QA قابل قبول را می‌توان برای انتشار فرستاد.'
                 : live.length > 0
                   ? 'برای این محتوا قصد انتشار فعال وجود دارد.'
-                  : undefined
+                  : signedSite && !websiteArticle
+                    ? 'این اتصال سایت فقط مقالهٔ وب را منتشر می‌کند. از استودیو «ساخت مقاله سایت» را بزنید.'
+                    : articleIssue ?? undefined
           }
           onClick={() => void request.run()}
         >

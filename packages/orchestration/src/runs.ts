@@ -1,5 +1,5 @@
 import { isUsable } from '@studio/connectors';
-import { renderMappedArticleDraft, type ArticleInputField, type ArticleFieldRole } from '@studio/connector-cms';
+import { renderMappedArticleDraft, renderSignedArticleDraft, signedArticleSlug, type ArticleInputField, type ArticleFieldRole } from '@studio/connector-cms';
 import {
   StudioError,
   isStudioError,
@@ -178,6 +178,12 @@ export function createRunService(
                     }] };
                   }
                 }
+              } else {
+                articleText = renderSignedArticleDraft({
+                  title: draft.title_fa,
+                  text: draft.text,
+                  slug: signedArticleSlug(draft.entry.id),
+                });
               }
             }
             // مسیر کامل ماشین حالت اعتبارسنجی می‌شود حتی اگر گام‌ها در یک تراکنش ثبت شوند.
