@@ -905,3 +905,76 @@ Agent/tool: Codex, local CLI and Docker Desktop. Milestone: reuse encrypted OAut
 ## 2026-12-22 — Reviewed opaque MCP draft receipt path
 
 Agent/tool: Codex, local CLI and Docker Desktop. Milestone: owner-reviewed draft receipt path beneath an advertised opaque output root, bound to current schema and ActionIntent, with runtime result checks. Files: connection review service, execution binding, CMS generic adapter/test, API contract/OpenAPI, dashboard connection UI, docs. Verification: typecheck and contracts check passed; 245 unit pass/1 skip/0 fail including synthetic numeric receipt and non-2xx rejection. No live write; generic draft capability remains needs_access. Next: confirm actual Luca receipt path from MCP evidence, review mapping, then controlled approved draft acceptance.
+
+## 2026-12-23 — Restore local Docker and confirm Luca draft receipt path
+
+Agent/tool: Grok 4.7 / Cursor, Docker Desktop. Milestone: bring the current Studio source back onto the owner's local Docker install, then confirm the Luca draft receipt path from MCP contract evidence before any write.
+
+What was found:
+- Running containers belonged to the 2026-12-11 `Studio-Docker-Test` stack, schema 0007, owner and brand present, **zero connections**, empty Vault, no Telegram bot.
+- Root `.env` was missing. Existing `studio-t04` volumes and `C:\Users\DELL\studio-t04-secrets` were reused. Secrets were copied into gitignored `.env` and never printed.
+- Host Node 22 / missing pnpm were bypassed with Node 26.12.1 and Corepack pnpm 11.9.0. Full image rebuild succeeded; Docker Hub was reachable.
+
+What was done:
+- Rebuilt `studio-runtime:t04-dev` and `studio-dashboard:t04-dev` from current source.
+- Recreated Compose with `compose.yml` + `compose.luca-local.yml` without deleting volumes.
+- Applied migrations 0008 and 0009. API healthy, dashboard login HTTP 200, worker running.
+- Luca public protected-resource metadata still advertises `https://lucaloupe.ir/mcp/service` and scopes `articles.read articles.draft.write articles.publish`.
+- Contract evidence for the draft receipt: MCP envelope `structuredContent.payload`, and Luca discovery text says the article ID is the receipt's string `id` field. Dedicated Studio adapter already reads `payload.id`. The dashboard hint that suggested `payload.article_id` was wrong for this site and was corrected. Mapping status now treats `draft_receipt_path` as a recorded receipt path.
+- No live `tools/list`, no draft, no publish. Generic `draft_write` stays `needs_access`.
+
+Files: dashboard connections page, `.env` (gitignored, not committed), WORK-REPORT, PROGRESS, LUCA-DOCKER-DESKTOP, GENERIC-MCP-SITES.
+
+Tests: `pnpm typecheck` passed; dashboard production build passed; migrate `2 applied; schema 0009`; `readyz` 200; login page 200. Full unit/acceptance suite not rerun.
+
+Blocker: owner must log in and recreate the Luca `mcp-generic-v1` connection in the dashboard, entering the client secret only in the form. After that the agent can bind destination UUIDs, re-read live tool schemas, save mapping with `draft_receipt_path=payload.id`, and prepare a human-approved draft. Publication stays gated.
+
+Next: owner login + recreate Luca generic MCP connection.
+
+## 2026-12-23 — Docker owner password recovery
+
+Owner could not sign in. The existing `infra/local/reset-owner.ts` only supports the embedded local database, not this Docker install. Added interactive `infra/docker/scripts/reset-owner.ts` and `reset-owner.ps1`. The script reads the current owner email, asks twice for a new password on a TTY, stores only the argon2 hash, clears lockout and revokes sessions. Password is never accepted on the command line. Non-interactive execution fails closed. Account email remains `hamidreza.lipar@gmail.com`. Next: owner runs the recovery script, signs in, then recreates the Luca MCP connection.
+
+## 2026-12-23 — Dedicated Luca MCP read probe
+
+Agent/tool: Grok 4.7 / Cursor, Docker Desktop. Milestone: finish the owner-created dedicated MCP connection and run the live read probe.
+
+What was found:
+- Owner signed in, created brand `لوکا`, and saved connection `luca mcp server` as `content-article-mcp-v1` with client `studio_mcp`. Vault held the secret. Card rows matched fail-closed defaults: `NO_SITE_CONNECTED`, `DRAFT_NOT_CONFIGURED`, `DELEGATED_APPROVAL_NOT_READY`, `NO_STANDARD_ENDPOINT`.
+- Stored `base_url` was `https://lucaloupe.ir/mcp/service`. Dedicated connector accepts origin only. Operator destination map was `{}`.
+- A complete local Luca source checkout was not required.
+
+What was done:
+- Normalized the saved dedicated `base_url` to `https://lucaloupe.ir`.
+- Bound the exact connection/workspace/brand UUIDs, origin, resource, client ID and `route: public` in gitignored `.env`.
+- Recreated API and worker with `compose.yml` + `compose.luca-local.yml`.
+- Live read retest succeeded: connection `active`, health account `Luca`, `site_inspect` `verified` / `READ_PROBE_SUCCEEDED`. `draft_write` is `DRAFT_INTENT_NOT_WIRED`. `article_publish` remains `DELEGATED_APPROVAL_NOT_READY`. `article_export` remains manual.
+- No draft, no publish, no secret printed. Worker approval volume is still empty.
+
+Files: gitignored `.env`, connection config row, WORK-REPORT, PROGRESS, LUCA-DOCKER-DESKTOP.
+
+Tests: live OAuth + MCP `content_health` through the saved Vault secret. API `readyz` 200. Full unit suite not rerun.
+
+Blocker: owner must copy the existing Luca `approval.pem` to a private local path outside both repos. Do not paste the PEM into chat.
+
+Next: import the worker-only approval key, then configure matching authority metadata. Publication stays gated.
+
+## 2026-12-23 — Luca approval key custody
+
+Agent/tool: Grok 4.7 / Cursor, Docker Desktop, owner-authorized SSH. Milestone: transfer the existing approval key and bind Studio authority metadata without publishing.
+
+What was done:
+- Connected to the Luca VPS with the existing local SSH key. The remote file `/root/studio-luca-approval/approval.pem` was present, mode 0400, size 2484.
+- Copied it to `C:\Users\DELL\studio-luca-approval\approval.pem` outside both repositories. Contents were not printed. Local ACL was restricted to the current user.
+- Imported the key into worker-only volume `studio-t04_luca_approval` as `/run/secrets/studio_approval_01a2a1e7-1713-7501-95c5-158c4d78f1cf.pem`, UID 1000, mode 0400. API has no key mount.
+- Bound `STUDIO_CONTENT_APPROVAL_AUTHORITIES` for the current connection with origin/resource/public origin, client `studio_mcp`, key ID `studio-luca-v1`.
+- Read-only check on the VPS: `PublishEnabled=true`, `DelegatedApprovalEnabled=true`, required delegated client `studio_mcp`, key ID `studio-luca-v1`. No Luca flag was changed.
+- Recreated API/worker. Live retest: connection `active`, `site_inspect` `READ_PROBE_SUCCEEDED`, `article_publish` `FIRST_LIVE_AUTHORIZED`. No draft or publish.
+
+Files: gitignored `.env`, local key path outside the repo, WORK-REPORT, PROGRESS, LUCA-DOCKER-DESKTOP.
+
+Tests: live MCP health probe after authority bind. Full unit suite not rerun.
+
+Blocker: a root password was pasted into chat and must be rotated by the owner. It was not used for this transfer.
+
+Next: prepare one human-approved structured test article and receipt check. Do not publish from chat.

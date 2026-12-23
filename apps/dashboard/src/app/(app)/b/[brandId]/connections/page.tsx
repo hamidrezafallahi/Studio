@@ -338,7 +338,7 @@ function ConnectionCard({
                         .map(field => <option key={field.path} value={field.path}>{field.path}</option>)}
                     </select>}
                   </Field>
-                  <Field label="مسیر رسید پیش‌نویس در خروجی مبهم (مثلاً payload.article_id)">
+                  <Field label="مسیر رسید پیش‌نویس در خروجی مبهم" hint="اگر schema فقط payload را نشان می‌دهد، مسیر کامل شناسه را وارد کنید؛ برای لوکا این مسیر payload.id است و payload.article_id نیست.">
                     {(props) => <input {...props} className="input ltr" value={draftReceiptPath}
                       onChange={(event) => setDraftReceiptPath(event.target.value)} />}
                   </Field>
@@ -420,7 +420,7 @@ function ConnectionCard({
                   {tool.output_fields.length ? <p className="small ltr">Output: {tool.output_fields.map(field => `${field.path}: ${field.type}`).join(', ')}</p> : null}
                 </details>)}
               </div> : null}
-              {connection.mcp_article_mapping ? <p className="small">نگاشت ثبت‌شده: {connection.mcp_article_mapping.draft_tool} → {connection.mcp_article_mapping.publish_tool}؛ {connection.mcp_article_mapping.field_paths.length} فیلد ورودی؛ {connection.mcp_article_mapping.receipt_paths ? 'مسیر رسید ثبت شد' : 'مسیر رسید نامشخص'}؛ {connection.mcp_article_mapping.publish_inputs ? 'ورودی انتشار ثبت شد' : 'ورودی انتشار نامشخص'}؛ {connection.mcp_article_mapping.status_mapping ? 'پیگیری وضعیت ثبت شد' : 'پیگیری وضعیت نامشخص'}</p> : null}
+                {connection.mcp_article_mapping ? <p className="small">نگاشت ثبت‌شده: {connection.mcp_article_mapping.draft_tool} → {connection.mcp_article_mapping.publish_tool}؛ {connection.mcp_article_mapping.field_paths.length} فیلد ورودی؛ {connection.mcp_article_mapping.draft_receipt_path || connection.mcp_article_mapping.receipt_paths ? 'مسیر رسید ثبت شد' : 'مسیر رسید نامشخص'}؛ {connection.mcp_article_mapping.publish_inputs ? 'ورودی انتشار ثبت شد' : 'ورودی انتشار نامشخص'}؛ {connection.mcp_article_mapping.status_mapping ? 'پیگیری وضعیت ثبت شد' : 'پیگیری وضعیت نامشخص'}</p> : null}
             </div>
           ) : null}
           {connection.provider === 'zernio' ? (

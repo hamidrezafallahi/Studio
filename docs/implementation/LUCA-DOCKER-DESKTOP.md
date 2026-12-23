@@ -42,3 +42,11 @@ Observed local preparation: Compose config passed, API healthy and worker runnin
 ## ساخت پیش‌نویس با MCP عمومی (schema 0009)
 
 در صفحهٔ مقاله، «درخواست ساخت پیش‌نویس در سایت» فقط برای اتصال `mcp-generic-v1` دیده می‌شود. ابتدا نگاشت ابزار، فیلد `operation_key` و مسیر شناسهٔ خروجی را در اتصال ثبت کنید؛ سپس قصد را بسازید و در «تأییدها و صف» تأیید کنید. اجرای فعلی تا آزمون زندهٔ قابلیت `draft_write` به بررسی دستی می‌رود و هیچ ابزار نوشتنی را فراخوانی نمی‌کند. از «ثبت انتشار دستی» برای این قصد استفاده نکنید؛ سرور آن را رد می‌کند. اسکریپت `rebuild-local-mcp.ps1` تصویر محلی را می‌سازد، migration 0009 را اعمال می‌کند و API/worker/dashboard را بازآفرینی می‌کند. رسید موفقِ ساخت پیش‌نویس، انتشار مقاله نیست.
+
+## وضعیت 2026-12-23
+
+استک `studio-t04` با سورس فعلی، overlay لوکا و schema 0009 دوباره بالا است. حساب مالک و برند حفظ شده‌اند. مالک برند `لوکا` و اتصال اختصاصی `content-article-mcp-v1` را ساخت. secret در Vault است و در گزارش نیامده.
+
+آزمون اول `VALIDATION_FAILED` بود چون `base_url` برابر resource کامل `https://lucaloupe.ir/mcp/service` ذخیره شده بود و نقشهٔ مقصد اپراتور خالی بود. برای این پروفایل فقط مبدأ `https://lucaloupe.ir` معتبر است. مبدأ اصلاح شد، UUIDهای اتصال/workspace/brand در `.env` محلی با `route: public` بسته شد، و API/worker با overlay لوکا بازآفرینی شدند. آزمون خواندنی زنده موفق شد: اتصال `active`، سلامت `Luca`، `site_inspect` = `READ_PROBE_SUCCEEDED`. `draft_write` = `DRAFT_INTENT_NOT_WIRED` و `article_publish` = `DELEGATED_APPROVAL_NOT_READY`. هیچ پیش‌نویس یا انتشاری انجام نشد. پروژهٔ کامل سورس لوکا برای این گام لازم نیست.
+
+پیگیری همان روز: با کلید SSH موجود دستگاه، `approval.pem` از `/root/studio-luca-approval/approval.pem` به `C:\Users\DELL\studio-luca-approval\approval.pem` کپی شد. محتوا نمایش داده نشد. فایل در حجم worker وارد شد؛ API کلید را ندارد. نقشهٔ `STUDIO_CONTENT_APPROVAL_AUTHORITIES` با `key_id=studio-luca-v1` تنظیم شد. روی سرور، `PublishEnabled` و `DelegatedApprovalEnabled` از قبل true بودند و تغییری داده نشد. آزمون دوباره: `article_publish` = `FIRST_LIVE_AUTHORIZED`. هیچ پیش‌نویس یا انتشار زنده‌ای انجام نشد.
